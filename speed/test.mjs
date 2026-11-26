@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import os from "node:os"
 import path from "node:path"
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises"
-import plugin, { DEFAULTS, MARK, EDIT_HINT, findCandidates, applyActions, pruneRequest, parseLineRange, expandLineRange, normalizePath, stableStringify } from "./speed.js"
+import plugin, { DEFAULTS, MARK, EDIT_HINT, findCandidates, applyActions, pruneRequest, parseLineRange, expandLineRange, normalizePath, stableStringify, resetPluginToggleCache } from "./speed.js"
 
 const runtime = typeof globalThis.Bun !== "undefined" ? `bun ${Bun.version}` : `node ${process.version}`
 let passed = 0
@@ -208,6 +208,28 @@ await test("plugin: enabled:false and OPENCODE_SPEED=off register nothing", asyn
   await plugin.setup(b.ctx)
   delete process.env.OPENCODE_SPEED
   assert.equal(Object.keys(b.hooks).length, 0)
+})
+
+await test("plugin manager soft toggle: a disabled speed plugin leaves requests untouched", async () => {
+  const stateFile = path.join(tmp, "plugins-state.json")
+  process.env.OPENCODE_PLUGINS_STATE = stateFile
+  resetPluginToggleCache()
+  try {
+    await writeFile(stateFile, JSON.stringify({ version: 1, disabled: ["speed"] }))
+    const { ctx, run } = fakeContext({ minBatchChars: 0 })
+    await plugin.setup(ctx)
+    const msgs = [user("go"), call("1", "read", { path: "a" }), result("1", "read", big("A")), call("2", "read", { path: "a" }), result("2", "read", big("A")), ...filler(0, 6)]
+    const event = { sessionID: "t1", system: [], messages: msgs, tools: { edit: { description: "Edit a file.", input: {} } }, options: {} }
+    await run("session.context", event)
+    assert.equal(event.tools.edit.description, "Edit a file.")
+    assert.ok(!textOf(event.messages, "1").startsWith(MARK))
+    await writeFile(stateFile, JSON.stringify({ version: 1, disabled: [] }))
+    await run("session.context", event)
+    assert.ok(textOf(event.messages, "1").startsWith(MARK))
+  } finally {
+    delete process.env.OPENCODE_PLUGINS_STATE
+    resetPluginToggleCache()
+  }
 })
 
 await rm(tmp, { recursive: true, force: true }).catch(() => {})

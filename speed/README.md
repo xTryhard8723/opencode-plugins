@@ -73,7 +73,7 @@ If you set `OPENCODE_CONFIG_DIR` or `XDG_CONFIG_HOME`, use that config folder in
 
 Delete `speed.js` from the plugins folder and restart OpenCode. The plugin stores nothing on disk.
 
-To switch it off for one run without deleting it, start OpenCode with `OPENCODE_SPEED=off`.
+To switch it off for one run without deleting it, start OpenCode with `OPENCODE_SPEED=off`. With the [plugin manager](../manager/README.md) installed, `/pm` switches it off and on live (no restart).
 
 ## What gets faster, and what does not
 
