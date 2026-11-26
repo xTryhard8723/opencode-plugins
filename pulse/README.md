@@ -33,7 +33,11 @@ Just ask in plain language: *"undo what you did in the last prompt"*, *"show me 
 
 ## Automatic checkpoints
 
-On by default. Before the **first** file-changing tool call of each prompt (`write`, `edit`, `apply_patch`, or a shell command that clearly changes files such as `sed -i`, `rm`, `mv`, `>`, `git checkout/reset/rebase/…`, `npm install`), pulse saves `[auto] auto: before edit (prompt 3)`. One per prompt, and only if something changed since the last checkpoint. Turn it off with `OPENCODE_PULSE_AUTO=off`.
+On by default. Before the **first** file-changing tool call of each prompt (`write`, `edit`, `apply_patch`, or a shell command that clearly changes files such as `sed -i`, `rm`, `mv`, `>`, `git checkout/reset/rebase/…`, `npm install`), pulse saves `[auto] auto: before edit (prompt 3)`. One per prompt, and only if something changed since the last checkpoint. Turn it off with `OPENCODE_PULSE_AUTO_CHECKPOINT=off` (the old name `OPENCODE_PULSE_AUTO` still works).
+
+**Huge-repo safeguard.** A checkpoint snapshots the whole working tree, which is cheap in a normal repo but can cost seconds in a monorepo. In the default `auto` mode pulse first counts the tracked files (`git ls-files`, from the index, so it is fast) and **pauses automatic checkpoints** for a repository with more than 5,000 tracked files or more than 20 `.csproj`/`.fsproj`/`.vbproj` files. It also pauses when one automatic checkpoint takes longer than 2 s. `pulse_stats` shows the reason, for example `auto-checkpoint: paused for this repo: 168 project files > OPENCODE_PULSE_MAX_PROJECTS=20`. Manual `pulse_checkpoint`, diff and restore always work. Force automatic checkpoints with `OPENCODE_PULSE_AUTO_CHECKPOINT=on`.
+
+**Plugin manager.** `/pm` switches pulse off and on live. While it is off, no checkpoints are taken, no telemetry is recorded and its tools are hidden.
 
 Outside a git repository the automatic checkpoint is silently skipped and the checkpoint tools explain that `git init` is needed. Telemetry still works.
 
@@ -45,10 +49,13 @@ Copy `pulse.js` into `~/.config/opencode/plugins/` (Windows: `%USERPROFILE%\.con
 
 | environment variable | values | default |
 |---|---|---|
-| `OPENCODE_PULSE_AUTO` | `on` · `off` | `on` |
+| `OPENCODE_PULSE_AUTO_CHECKPOINT` | `auto` (pause in huge repos) · `on` (always) · `off` | `auto` |
+| `OPENCODE_PULSE_MAX_FILES` | tracked files above which `auto` pauses | `5000` |
+| `OPENCODE_PULSE_MAX_PROJECTS` | .NET project files above which `auto` pauses | `20` |
+| `OPENCODE_PULSE_MAX_MS` | an automatic checkpoint slower than this pauses `auto` | `2000` |
 | `OPENCODE_PULSE_KEEP` | maximum checkpoints kept (min 5) | `100` |
 
-Also available as plugin options (`auto`, `keep`).
+Also available as plugin options (`autoCheckpoint`, `maxFiles`, `maxProjects`, `maxMs`, `keep`).
 
 Remove all checkpoints of a repository:
 
@@ -75,6 +82,6 @@ Calls blocked by another plugin's `execute.before` (for example the guard) never
 bun pulse/test.mjs    # or: node pulse/test.mjs (Node 22+)
 ```
 
-9 test groups in throw-away repositories. They prove that worktree, index, `HEAD` and the stash list are byte-identical after a checkpoint, and that untracked files are captured and ignored files are not. They also cover diffs with untracked files, single-file and full restores, undoing a restore, paths with spaces and non-ASCII characters, repositories without commits, retention/ref pruning, telemetry and the full hook wiring.
+11 test groups in throw-away repositories. They prove that worktree, index, `HEAD` and the stash list are byte-identical after a checkpoint, and that untracked files are captured and ignored files are not. They also cover diffs with untracked files, single-file and full restores, undoing a restore, paths with spaces and non-ASCII characters, repositories without commits, retention/ref pruning, telemetry, the full hook wiring, the huge-repo safeguard and the plugin-manager toggle.
 
 In the `@opencode/cli` 2.4.2 end-to-end run, pulse took an automatic checkpoint before the agent's first `write`. The diff against it showed a new file, an appended line and a deleted untracked folder. `pulse_restore` brought all three back, and the stash list stayed empty.

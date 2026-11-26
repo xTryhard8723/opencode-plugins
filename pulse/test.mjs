@@ -5,7 +5,7 @@ import os from "node:os"
 import path from "node:path"
 import { mkdtemp, writeFile, readFile, rm, mkdir } from "node:fs/promises"
 import { existsSync } from "node:fs"
-import plugin, { git, createPulse, createTelemetry, formatStats, shouldAutoCheckpoint, snapshotTree, repoInfo } from "./pulse.js"
+import plugin, { git, createPulse, createTelemetry, formatStats, shouldAutoCheckpoint, snapshotTree, repoInfo, autoPolicy, repoSize, hugeReason, resetPluginToggleCache } from "./pulse.js"
 
 const runtime = typeof globalThis.Bun !== "undefined" ? `bun ${Bun.version}` : `node ${process.version}`
 let passed = 0
@@ -216,6 +216,81 @@ await test("plugin wiring: tools registered, auto-checkpoint once per prompt, st
   const stats = (await tools.find((x) => x.name === "pulse_stats").execute({}, { sessionID: "s" })).content
   assert.match(stats, /2 tool call\(s\)/)
   assert.match(stats, /files modified \(1\): a\.txt/)
+  await rm(dir, { recursive: true, force: true })
+})
+
+await test("huge-repo safeguard: policy parsing, size probe, auto-checkpoints pause but manual ones work", async () => {
+  assert.deepEqual(autoPolicy({}, {}), { mode: "auto", maxFiles: 5000, maxProjects: 20, maxMs: 2000 })
+  assert.equal(autoPolicy({}, { OPENCODE_PULSE_AUTO_CHECKPOINT: "on" }).mode, "on")
+  assert.equal(autoPolicy({}, { OPENCODE_PULSE_AUTO: "0" }).mode, "off")
+  assert.equal(autoPolicy({ maxProjects: 3 }, { OPENCODE_PULSE_MAX_FILES: "10" }).maxFiles, 10)
+  assert.equal(hugeReason({ files: 10, projects: 1 }, autoPolicy({}, {})), undefined)
+  assert.match(hugeReason({ files: 9000, projects: 1 }, autoPolicy({}, {})), /9000 tracked files/)
+  const dir = await newRepo()
+  for (let i = 0; i < 4; i++) {
+    await mkdir(path.join(dir, `P${i}`), { recursive: true })
+    await writeFile(path.join(dir, `P${i}`, `P${i}.csproj`), "<Project />\n")
+  }
+  await git(["add", "-A"], { cwd: dir })
+  await git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "p"], { cwd: dir })
+  const size = await repoSize(await repoInfo(dir))
+  assert.equal(size.projects, 4)
+  process.env.OPENCODE_PULSE_MAX_PROJECTS = "3"
+  try {
+    const tools = []
+    const hooks = {}
+    const ctx = {
+      options: {},
+      location: { directory: dir },
+      tool: { transform: async (fn) => fn({ add: (x) => tools.push(x) }), hook: async (n, fn) => (hooks["tool." + n] = fn) },
+      session: { hook: async (n, fn) => (hooks["session." + n] = fn) },
+    }
+    await plugin.setup(ctx)
+    await hooks["session.prompt"]({ sessionID: "s" })
+    await writeFile(path.join(dir, "a.txt"), "x\n")
+    await hooks["tool.execute.before"]({ sessionID: "s", id: "w", tool: "write", input: { path: "a.txt" } })
+    await hooks["tool.execute.after"]({ sessionID: "s", id: "w", tool: "write", input: { path: "a.txt" }, status: "completed", result: {} })
+    const listed = (await tools.find((x) => x.name === "pulse_checkpoints").execute({}, { sessionID: "s" })).content
+    assert.doesNotMatch(listed, /\[auto\]/)
+    const stats = (await tools.find((x) => x.name === "pulse_stats").execute({}, { sessionID: "s" })).content
+    assert.match(stats, /auto-checkpoint: paused[\s\S]*4 project files > OPENCODE_PULSE_MAX_PROJECTS=3/)
+    const manual = (await tools.find((x) => x.name === "pulse_checkpoint").execute({ label: "manual" }, { sessionID: "s" })).content
+    assert.match(manual, /manual/)
+  } finally {
+    delete process.env.OPENCODE_PULSE_MAX_PROJECTS
+  }
+  await rm(dir, { recursive: true, force: true })
+})
+
+await test("plugin manager soft toggle: disabled pulse takes no checkpoints and its tools refuse", async () => {
+  const dir = await newRepo()
+  const stateFile = path.join(dir, "..", path.basename(dir) + "-state.json")
+  process.env.OPENCODE_PLUGINS_STATE = stateFile
+  resetPluginToggleCache()
+  try {
+    await writeFile(stateFile, JSON.stringify({ version: 1, disabled: ["pulse"] }))
+    const tools = []
+    const hooks = {}
+    const ctx = {
+      options: {},
+      location: { directory: dir },
+      tool: { transform: async (fn) => fn({ add: (x) => tools.push(x) }), hook: async (n, fn) => (hooks["tool." + n] = fn) },
+      session: { hook: async (n, fn) => (hooks["session." + n] = fn) },
+    }
+    await plugin.setup(ctx)
+    const event = { sessionID: "s", messages: [], system: [], tools: { pulse_diff: {}, read: {} } }
+    await hooks["session.context"](event)
+    assert.deepEqual(Object.keys(event.tools), ["read"])
+    await hooks["session.prompt"]({ sessionID: "s" })
+    await hooks["tool.execute.before"]({ sessionID: "s", id: "w", tool: "write", input: { path: "a.txt" } })
+    assert.match((await tools.find((x) => x.name === "pulse_checkpoints").execute({}, { sessionID: "s" })).content, /disabled in the plugin manager/)
+    await writeFile(stateFile, JSON.stringify({ version: 1, disabled: [] }))
+    assert.match((await tools.find((x) => x.name === "pulse_checkpoints").execute({}, { sessionID: "s" })).content, /No checkpoints|0 checkpoint/)
+  } finally {
+    delete process.env.OPENCODE_PLUGINS_STATE
+    resetPluginToggleCache()
+    await rm(stateFile, { force: true })
+  }
   await rm(dir, { recursive: true, force: true })
 })
 

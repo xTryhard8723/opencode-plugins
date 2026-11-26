@@ -24,8 +24,14 @@
 //   ctx.session.hook("prompt",  e => { e.sessionID })                                 <- every user prompt
 //
 // Config (environment variables or plugin options):
-//   OPENCODE_PULSE_AUTO   on (default) | off   automatic checkpoint before the first change of each prompt
-//   OPENCODE_PULSE_KEEP   max checkpoints kept (default 100; automatic ones are pruned first)
+//   OPENCODE_PULSE_AUTO_CHECKPOINT  auto (default) | on | off   automatic checkpoint before the first change of
+//                                   each prompt (OPENCODE_PULSE_AUTO is the old name and still works).
+//                                   "auto" = on, except in huge repositories, where it pauses itself:
+//   OPENCODE_PULSE_MAX_FILES        tracked files above which "auto" pauses (default 5000)
+//   OPENCODE_PULSE_MAX_PROJECTS     .csproj/.fsproj/.vbproj files above which "auto" pauses (default 20)
+//   OPENCODE_PULSE_MAX_MS           an automatic checkpoint slower than this pauses "auto" (default 2000)
+//   OPENCODE_PULSE_KEEP             max checkpoints kept (default 100; automatic ones are pruned first)
+// Manual pulse_checkpoint / pulse_restore always work. pulse_stats shows whether auto is active and why not.
 //
 // Install: copy this one file into ~/.config/opencode/plugins/ (or <project>/.opencode/plugins/)
 // and restart OpenCode. Requires git 2.23+ on PATH.
@@ -35,6 +41,76 @@ import { execFile } from "node:child_process"
 import { readFile, writeFile, rename, rm, copyFile, unlink } from "node:fs/promises"
 import { existsSync } from "node:fs"
 import { randomBytes } from "node:crypto"
+
+// ---------------------------------------------------------------------------
+// opencode-plugin-manager:soft-toggle v1 (identical block in every plugin of this repo)
+// The plugin manager (manager/tui.js, /pm) writes <opencode config dir>/plugins-state.json:
+//   { "version": 1, "disabled": ["simple-memory", ...] }
+// A plugin listed there stays loaded but goes quiet at once (no restart, next hook call): its hooks do nothing,
+// its tools are removed from model requests and refuse to run. Re-enabling is just as instant.
+// ---------------------------------------------------------------------------
+import { statSync as pmStatSync, readFileSync as pmReadFileSync } from "node:fs"
+import pmPath from "node:path"
+import pmOs from "node:os"
+
+const PM_TOGGLE = { mtime: "", file: "", disabled: new Set() }
+
+export function pluginsStatePath(env = process.env) {
+  if (env.OPENCODE_PLUGINS_STATE) return pmPath.resolve(env.OPENCODE_PLUGINS_STATE)
+  const dir = env.OPENCODE_CONFIG_DIR
+    ? pmPath.resolve(env.OPENCODE_CONFIG_DIR)
+    : env.XDG_CONFIG_HOME
+      ? pmPath.join(env.XDG_CONFIG_HOME, "opencode")
+      : pmPath.join(pmOs.homedir(), ".config", "opencode")
+  return pmPath.join(dir, "plugins-state.json")
+}
+
+/** True unless the plugin manager disabled this plugin id. Cheap: one stat() per call, JSON parsed only on change. */
+export function pluginEnabled(id, env = process.env) {
+  const file = pluginsStatePath(env)
+  let stamp = "missing"
+  try {
+    const st = pmStatSync(file)
+    stamp = `${st.mtimeMs}:${st.size}`
+  } catch {}
+  if (file !== PM_TOGGLE.file || stamp !== PM_TOGGLE.mtime) {
+    PM_TOGGLE.file = file
+    PM_TOGGLE.mtime = stamp
+    let list = []
+    if (stamp !== "missing") {
+      try {
+        list = JSON.parse(pmReadFileSync(file, "utf8")).disabled
+      } catch {}
+    }
+    PM_TOGGLE.disabled = new Set(Array.isArray(list) ? list.map(String) : [])
+  }
+  return !PM_TOGGLE.disabled.has(id)
+}
+
+/** Forget the cached state (tests). */
+export function resetPluginToggleCache() {
+  PM_TOGGLE.mtime = ""
+  PM_TOGGLE.file = ""
+}
+
+/** Wraps tool definitions so they refuse to run while the plugin is disabled. */
+export function gateTools(id, tools) {
+  return tools.map((tool) => ({
+    ...tool,
+    async execute(...args) {
+      if (!pluginEnabled(id)) return { content: `[${id}] is disabled in the plugin manager (/pm). Ask the user to enable it.` }
+      return tool.execute(...args)
+    },
+  }))
+}
+
+/** In a session "context" hook: drop this plugin's tools from the request while it is disabled. */
+export function hideTools(event, names) {
+  if (!event?.tools) return
+  for (const name of names) delete event.tools[name]
+}
+// --------------------------- end soft-toggle v1 ----------------------------
+
 
 const PLUGIN_ID = "pulse"
 const META_FILE = "opencode-pulse-checkpoints.json"
@@ -337,7 +413,7 @@ function describeCp(c, i) {
   return `#${i + 1} ${c.id}  ${when}  ${c.auto ? "[auto] " : ""}${c.label}  (${c.files} file(s) changed vs ${c.head ? c.head.slice(0, 7) : "empty repo"}${c.branch ? ` on ${c.branch}` : ""})`
 }
 
-export function defineTools(pulse, telemetry) {
+export function defineTools(pulse, telemetry, autoStatus = async () => "on") {
   const pathsProp = { type: "array", items: { type: "string" }, description: "Limit to these files or folders (relative to the project). Omit for the whole tree." }
   const refProp = { type: "string", description: 'Checkpoint id, #number from pulse_checkpoints, label, or "latest" (default).' }
   return [
@@ -400,9 +476,9 @@ export function defineTools(pulse, telemetry) {
       async execute(input, context) {
         if (input?.all) {
           const all = [...telemetry.sessions.values()]
-          return { content: all.length ? all.map(formatStats).join("\n\n") : "No telemetry yet." }
+          return { content: `${all.length ? all.map(formatStats).join("\n\n") : "No telemetry yet."}\n\nauto-checkpoint: ${await autoStatus()}` }
         }
-        return { content: formatStats(telemetry.get(context?.sessionID)) }
+        return { content: `${formatStats(telemetry.get(context?.sessionID))}\nauto-checkpoint: ${await autoStatus()}` }
       },
     },
   ]
@@ -411,6 +487,44 @@ export function defineTools(pulse, telemetry) {
 // ---------------------------------------------------------------------------
 // plugin
 // ---------------------------------------------------------------------------
+
+
+// ---------------------------------------------------------------------------
+// huge-repo safeguard for automatic checkpoints
+// ---------------------------------------------------------------------------
+
+/** Auto-checkpoint policy from env/options: { mode: "auto" | "on" | "off", maxFiles, maxProjects, maxMs }. */
+export function autoPolicy(options = {}, env = process.env) {
+  const raw = String(env.OPENCODE_PULSE_AUTO_CHECKPOINT ?? env.OPENCODE_PULSE_AUTO ?? options.autoCheckpoint ?? options.auto ?? "auto").trim().toLowerCase()
+  const mode = /^(?:0|off|false|no|disabled?)$/.test(raw) ? "off" : /^(?:1|on|true|yes|always|force)$/.test(raw) ? "on" : "auto"
+  const num = (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d)
+  return {
+    mode,
+    maxFiles: num(env.OPENCODE_PULSE_MAX_FILES ?? options.maxFiles, 5000),
+    maxProjects: num(env.OPENCODE_PULSE_MAX_PROJECTS ?? options.maxProjects, 20),
+    maxMs: num(env.OPENCODE_PULSE_MAX_MS ?? options.maxMs, 2000),
+  }
+}
+
+/** Counts tracked files and .NET project files from the index (fast: no working-tree scan). */
+export async function repoSize(repo) {
+  const out = await git(["ls-files", "-z"], { cwd: repo.top })
+  let files = 0
+  let projects = 0
+  for (const f of out.split("\0")) {
+    if (!f) continue
+    files++
+    if (/\.(?:csproj|fsproj|vbproj)$/i.test(f)) projects++
+  }
+  return { files, projects }
+}
+
+/** Why automatic checkpoints should pause for this repo, or undefined. */
+export function hugeReason(size, policy) {
+  if (size.files > policy.maxFiles) return `${size.files} tracked files > OPENCODE_PULSE_MAX_FILES=${policy.maxFiles}`
+  if (size.projects > policy.maxProjects) return `${size.projects} project files > OPENCODE_PULSE_MAX_PROJECTS=${policy.maxProjects}`
+  return undefined
+}
 
 export function shouldAutoCheckpoint(tool, input) {
   if (WRITE_TOOLS.has(tool)) return true
@@ -423,41 +537,68 @@ export default {
   async setup(ctx) {
     const o = ctx?.options || {}
     const env = process.env
-    const auto = !/^(?:0|off|false|no)$/i.test(String(env.OPENCODE_PULSE_AUTO ?? o.auto ?? "on"))
+    const policy = autoPolicy(o, env)
+    const auto = policy.mode !== "off"
+    const paused = new Map() // repo top -> reason (auto mode only)
+    const probed = new Set()
     const keep = Math.max(5, Number(env.OPENCODE_PULSE_KEEP || o.keep || 100) || 100)
     const base = () => ctx?.location?.directory || process.cwd()
     const pulse = createPulse({ cwd: base, keep, keepAuto: Math.min(keep, 40) })
     const telemetry = createTelemetry()
     let noRepo = false
 
+    const autoStatus = async () => {
+      if (policy.mode === "off") return "off (OPENCODE_PULSE_AUTO_CHECKPOINT=off)"
+      const r = await repoInfo(base())
+      if (!r) return "inactive (not a git repository)"
+      if (policy.mode === "on") return "on (forced; huge-repo safeguard disabled)"
+      const why = paused.get(r.top)
+      return why ? `paused for this repo: ${why}. Manual pulse_checkpoint still works; set OPENCODE_PULSE_AUTO_CHECKPOINT=on to force.` : probed.has(r.top) ? "on" : "on (repo size not probed yet)"
+    }
+    const TOOL_NAMES = defineTools(pulse, telemetry, autoStatus).map((t) => t.name)
     await ctx.tool.transform((editor) => {
-      for (const tool of defineTools(pulse, telemetry)) editor.add({ ...tool, options: { codemode: false } })
+      for (const tool of gateTools(PLUGIN_ID, defineTools(pulse, telemetry, autoStatus))) editor.add({ ...tool, options: { codemode: false } })
     })
 
     await ctx.session.hook("prompt", async (event) => {
+      if (!pluginEnabled(PLUGIN_ID)) return
       try {
         telemetry.prompt(event?.sessionID)
       } catch {}
     })
 
     await ctx.session.hook("context", async (event) => {
+      if (!pluginEnabled(PLUGIN_ID)) return hideTools(event, TOOL_NAMES)
       try {
         telemetry.request(event?.sessionID, event)
       } catch {}
     })
 
     await ctx.tool.hook("execute.before", async (event) => {
+      if (!pluginEnabled(PLUGIN_ID)) return
       try {
         telemetry.before(event.sessionID, event.id, event.tool)
         if (!auto || noRepo || String(event.tool).startsWith("pulse_")) return
         const s = telemetry.get(event.sessionID)
         if (!s.turnPending || !shouldAutoCheckpoint(event.tool, event.input)) return
         s.turnPending = false
-        if (!(await repoInfo(base()))) {
+        const r = await repoInfo(base())
+        if (!r) {
           noRepo = true
           return
         }
+        if (policy.mode === "auto") {
+          if (!probed.has(r.top)) {
+            probed.add(r.top)
+            const why = hugeReason(await repoSize(r), policy)
+            if (why) paused.set(r.top, why)
+          }
+          if (paused.has(r.top)) return
+        }
+        const t0 = Date.now()
         const { reused } = await pulse.create({ label: `auto: before ${event.tool} (prompt ${Math.max(1, s.prompts)})`, auto: true, sessionID: event.sessionID })
+        const ms = Date.now() - t0
+        if (policy.mode === "auto" && ms > policy.maxMs) paused.set(r.top, `an automatic checkpoint took ${ms} ms > OPENCODE_PULSE_MAX_MS=${policy.maxMs}`)
         if (!reused) s.checkpoints++
       } catch (error) {
         console.error(`[${PLUGIN_ID}] auto-checkpoint skipped:`, error?.message ?? error)
@@ -465,6 +606,7 @@ export default {
     })
 
     await ctx.tool.hook("execute.after", async (event) => {
+      if (!pluginEnabled(PLUGIN_ID)) return
       try {
         telemetry.after(event.sessionID, event.id, event.tool, event.status, event.error, event.input, base())
       } catch {}
