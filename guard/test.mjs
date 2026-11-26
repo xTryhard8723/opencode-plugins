@@ -4,7 +4,8 @@ import assert from "node:assert/strict"
 import os from "node:os"
 import path from "node:path"
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises"
-import plugin, { checkCommand, analyzeCall, scanSecrets, redact, redactResult, sensitivePath, protectedConfigPath, createGuard, entropy, PLACEHOLDER } from "./guard.js"
+import { writeFileSync } from "node:fs"
+import plugin, { checkCommand, analyzeCall, scanSecrets, redact, redactResult, sensitivePath, protectedConfigPath, createGuard, entropy, PLACEHOLDER, resetPluginToggleCache } from "./guard.js"
 
 const runtime = typeof globalThis.Bun !== "undefined" ? `bun ${Bun.version}` : `node ${process.version}`
 let passed = 0
@@ -203,6 +204,37 @@ await test("plugin wiring: tools, execute.before throws, execute.after redacts a
   await hooks["tool.execute.before"]({ tool: "shell", id: "c3", sessionID: "s", input: { command: "rm -rf ~" } })
   await rm(dir, { recursive: true, force: true })
   await cleanup?.()
+})
+
+await test("plugin manager: guard protects the toggle state and obeys the soft toggle when the user disables it", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "guard-pm-"))
+  assert.match(protectedConfigPath(path.join(os.homedir(), ".config", "opencode", "plugins-state.json")) || "", /plugin manager/)
+  assert.match(protectedConfigPath(path.join(os.homedir(), ".config", "opencode", "cli.json")) || "", /plugin manager/)
+  const stateFile = path.join(dir, "plugins-state.json")
+  process.env.OPENCODE_PLUGINS_STATE = stateFile
+  resetPluginToggleCache()
+  try {
+    const tools = []
+    const hooks = {}
+    const ctx = {
+      options: {},
+      location: { directory: dir },
+      tool: { transform: async (fn) => fn({ add: (t) => tools.push(t) }), hook: async (name, fn) => (hooks["tool." + name] = fn) },
+      session: { hook: async (name, fn) => (hooks["session." + name] = fn) },
+    }
+    await plugin.setup(ctx)
+    writeFileSync(stateFile, JSON.stringify({ version: 1, disabled: ["guard"] }))
+    await hooks["tool.execute.before"]({ tool: "shell", id: "x1", sessionID: "s", input: { command: "rm -rf ~" } }) // not blocked while disabled
+    const event = { sessionID: "s", system: [], messages: [], tools: { guard_scan: {}, read: {} } }
+    await hooks["session.context"](event)
+    assert.deepEqual(Object.keys(event.tools), ["read"])
+    writeFileSync(stateFile, JSON.stringify({ version: 1, disabled: [] }))
+    await assert.rejects(hooks["tool.execute.before"]({ tool: "shell", id: "x2", sessionID: "s", input: { command: "rm -rf ~" } }), /Blocked/)
+  } finally {
+    delete process.env.OPENCODE_PLUGINS_STATE
+    resetPluginToggleCache()
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 console.log(`\n${passed} passed (${runtime})`)

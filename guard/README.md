@@ -38,6 +38,10 @@ After every tool call, secrets in the output (a `read` of a config file, a `shel
 
 If you never want the agent to bypass anything, start OpenCode with `OPENCODE_GUARD_ALLOW_TOOL=off`; the tool then disappears.
 
+## Plugin manager
+
+`/pm` (the [plugin manager](../manager/README.md)) can switch guard off and on live, but only **you** can do that: the agent's `plugins_toggle` refuses to disable guard. Guard in turn blocks agent writes to the toggle state (`plugins-state.json`) and `cli.json`, the same way it protects `opencode.json`.
+
 ## Install
 
 Copy `guard.js` into `~/.config/opencode/plugins/` (Windows: `%USERPROFILE%\.config\opencode\plugins\`) or `<project>/.opencode/plugins/`, then restart OpenCode (`opencode service restart`).
@@ -69,7 +73,7 @@ Calls made from inside Code Mode (`execute`) go through the same hook, and the C
 bun guard/test.mjs    # or: node guard/test.mjs (Node 22+)
 ```
 
-10 test groups covering every rule (positive and negative cases), the secret scanner (every token type, placeholders, entropy), redaction, modes, one-shot allowances and the full hook wiring. The fake tokens are assembled at runtime, so the test file contains no real-looking secret.
+11 test groups covering every rule (positive and negative cases), the secret scanner (every token type, placeholders, entropy), redaction, modes, one-shot allowances, the full hook wiring and the plugin-manager toggle. The fake tokens are assembled at runtime, so the test file contains no real-looking secret.
 
 In the `@opencode/cli` 2.4.2 end-to-end run (with memory, speed and pulse loaded too), the guard blocked a `write` with a GitHub token, `git reset --hard` and a `read` of `.env`. It redacted a token and an AWS key in a `read` result before the model saw them, and attached a warning to `git checkout -- .`.
 
