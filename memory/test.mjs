@@ -4,7 +4,8 @@ import assert from "node:assert/strict"
 import os from "node:os"
 import path from "node:path"
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises"
-import plugin, { createStore, buildContext, extractExplicit, classify, jaccard, resolveProject, opencodeConfigDir } from "./memory.js"
+import { writeFileSync } from "node:fs"
+import plugin, { createStore, buildContext, extractExplicit, classify, jaccard, resolveProject, opencodeConfigDir, promptTerms, looksDurable, lastUserText, pluginEnabled, resetPluginToggleCache } from "./memory.js"
 
 const runtime = typeof globalThis.Bun !== "undefined" ? `bun ${Bun.version}` : `node ${process.version}`
 let passed = 0
@@ -187,6 +188,57 @@ await test("heuristics and paths", async () => {
   assert.equal(resolveProject({ directory: os.homedir(), project: { directory: path.parse(process.cwd()).root } }, os.homedir()), undefined)
   assert.equal(opencodeConfigDir({}), path.join(os.homedir(), ".config", "opencode"))
   assert.equal(path.win32.join("C:\\Users\\patrick", ".config", "opencode", "memory", "memory.db"), "C:\\Users\\patrick\\.config\\opencode\\memory\\memory.db")
+})
+
+await test("automatic recall: memories matching the latest prompt are injected even when they miss the always-on cut", async () => {
+  const store = createStore({ dir: path.join(tmp, "recall"), project: projectB, mirror: false })
+  const facts = ["Indent C# with tabs", "Use the dark theme for screenshots", "Commit messages in English", "pnpm is the package manager", "Prettier formats TypeScript", "xunit for new test projects", "Serilog writes structured logs", "Dapper for read queries", "EF Core migrations live in Data", "Polly handles HTTP retries", "Redis caches session tokens", "RabbitMQ carries invoice events", "Hangfire schedules nightly exports", "Docker compose runs local SQL Server", "Terraform owns cloud resources", "Release notes go to CHANGELOG.md", "PowerShell 7 for build scripts", "Feature flags via LaunchDarkly", "Semantic versioning for NuGet packages", "Nightly builds publish to the staging feed"]
+  for (const t of facts) await store.add({ content: t, classification: "preference", importance: 5, scope: "global" })
+  await store.add({ content: "FileExplorer tree refresh runs on a BackgroundWorker; marshal UI updates with Invoke", classification: "learning", importance: 1, scope: "global" })
+  const plain = await buildContext(store, { maxMemories: 10 })
+  assert.doesNotMatch(plain, /BackgroundWorker/)
+  const recalled = await buildContext(store, { maxMemories: 10, prompt: "najdi bug ve FileExplorer, refresh stromu nefunguje" })
+  assert.match(recalled, /Recalled for this request[\s\S]*BackgroundWorker/)
+  assert.ok(recalled.length - plain.length < 900, "recall stays compact")
+  const off = await buildContext(store, { maxMemories: 10, prompt: "FileExplorer refresh", recall: false })
+  assert.doesNotMatch(off, /BackgroundWorker/)
+  store.close()
+})
+
+await test("prompt helpers: terms, durable-decision nudge, last user text", async () => {
+  assert.deepEqual(promptTerms("Please fix the FileExplorer refresh bug in the app"), ["fileexplorer", "refresh"])
+  assert.equal(looksDurable("From now on we always use tabs in C# files"), true)
+  assert.equal(looksDurable("Odteď vždy piš commity česky"), true)
+  assert.equal(looksDurable("Remember that we use tabs"), false) // explicit capture handles it
+  assert.equal(looksDurable("fix the login bug"), false)
+  assert.equal(lastUserText([{ role: "user", content: [{ type: "text", text: "a" }] }, { role: "assistant", content: "b" }, { role: "user", content: [{ type: "text", text: "hello" }] }]), "hello")
+  const store = createStore({ dir: path.join(tmp, "nudge"), project: projectB, mirror: false })
+  const nudge = await buildContext(store, { prompt: "From now on we never push to main directly" })
+  assert.match(nudge, /lasting rule or decision/)
+  assert.equal(await buildContext(store, { prompt: "fix the bug" }), "")
+  store.close()
+})
+
+await test("plugin manager soft toggle: disabled = no context, tools hidden and refusing; re-enabled instantly", async () => {
+  const stateFile = path.join(tmp, "plugins-state.json")
+  process.env.OPENCODE_PLUGINS_STATE = stateFile
+  resetPluginToggleCache()
+  try {
+    const T = fakeContext(projectA)
+    await plugin.setup(T.ctx)
+    assert.equal(pluginEnabled("simple-memory"), true)
+    writeFileSync(stateFile, JSON.stringify({ version: 1, disabled: ["simple-memory"] }))
+    const event = { sessionID: "s1", system: [], messages: [], tools: { memory_add: {}, memory_list: {}, read: {} } }
+    await T.hooks.context(event)
+    assert.equal(event.system.length, 0)
+    assert.deepEqual(Object.keys(event.tools), ["read"])
+    assert.match((await call(T.tools, "memory_list", {})).content, /disabled in the plugin manager/)
+    writeFileSync(stateFile, JSON.stringify({ version: 1, disabled: [] }))
+    assert.doesNotMatch((await call(T.tools, "memory_list", {})).content, /disabled/)
+  } finally {
+    delete process.env.OPENCODE_PLUGINS_STATE
+    resetPluginToggleCache()
+  }
 })
 
 await test("persistence across a fresh plugin instance (new session / restart)", async () => {

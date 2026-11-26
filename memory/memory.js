@@ -23,6 +23,76 @@ import path from "node:path"
 import { existsSync, mkdirSync, writeFileSync, renameSync, rmSync } from "node:fs"
 import { createHash, randomUUID } from "node:crypto"
 
+// ---------------------------------------------------------------------------
+// opencode-plugin-manager:soft-toggle v1 (identical block in every plugin of this repo)
+// The plugin manager (manager/tui.js, /pm) writes <opencode config dir>/plugins-state.json:
+//   { "version": 1, "disabled": ["simple-memory", ...] }
+// A plugin listed there stays loaded but goes quiet at once (no restart, next hook call): its hooks do nothing,
+// its tools are removed from model requests and refuse to run. Re-enabling is just as instant.
+// ---------------------------------------------------------------------------
+import { statSync as pmStatSync, readFileSync as pmReadFileSync } from "node:fs"
+import pmPath from "node:path"
+import pmOs from "node:os"
+
+const PM_TOGGLE = { mtime: "", file: "", disabled: new Set() }
+
+export function pluginsStatePath(env = process.env) {
+  if (env.OPENCODE_PLUGINS_STATE) return pmPath.resolve(env.OPENCODE_PLUGINS_STATE)
+  const dir = env.OPENCODE_CONFIG_DIR
+    ? pmPath.resolve(env.OPENCODE_CONFIG_DIR)
+    : env.XDG_CONFIG_HOME
+      ? pmPath.join(env.XDG_CONFIG_HOME, "opencode")
+      : pmPath.join(pmOs.homedir(), ".config", "opencode")
+  return pmPath.join(dir, "plugins-state.json")
+}
+
+/** True unless the plugin manager disabled this plugin id. Cheap: one stat() per call, JSON parsed only on change. */
+export function pluginEnabled(id, env = process.env) {
+  const file = pluginsStatePath(env)
+  let stamp = "missing"
+  try {
+    const st = pmStatSync(file)
+    stamp = `${st.mtimeMs}:${st.size}`
+  } catch {}
+  if (file !== PM_TOGGLE.file || stamp !== PM_TOGGLE.mtime) {
+    PM_TOGGLE.file = file
+    PM_TOGGLE.mtime = stamp
+    let list = []
+    if (stamp !== "missing") {
+      try {
+        list = JSON.parse(pmReadFileSync(file, "utf8")).disabled
+      } catch {}
+    }
+    PM_TOGGLE.disabled = new Set(Array.isArray(list) ? list.map(String) : [])
+  }
+  return !PM_TOGGLE.disabled.has(id)
+}
+
+/** Forget the cached state (tests). */
+export function resetPluginToggleCache() {
+  PM_TOGGLE.mtime = ""
+  PM_TOGGLE.file = ""
+}
+
+/** Wraps tool definitions so they refuse to run while the plugin is disabled. */
+export function gateTools(id, tools) {
+  return tools.map((tool) => ({
+    ...tool,
+    async execute(...args) {
+      if (!pluginEnabled(id)) return { content: `[${id}] is disabled in the plugin manager (/pm). Ask the user to enable it.` }
+      return tool.execute(...args)
+    },
+  }))
+}
+
+/** In a session "context" hook: drop this plugin's tools from the request while it is disabled. */
+export function hideTools(event, names) {
+  if (!event?.tools) return
+  for (const name of names) delete event.tools[name]
+}
+// --------------------------- end soft-toggle v1 ----------------------------
+
+
 const PLUGIN_ID = "simple-memory"
 
 export const CLASSIFICATIONS = ["constraint", "preference", "decision", "learning", "procedural", "semantic"]
@@ -34,7 +104,7 @@ const TIER = { constraint: 0, preference: 1, decision: 1, learning: 2, procedura
 const DUPLICATE = 0.85
 const CONFLICT = 0.7
 
-const DEFAULTS = { maxChars: 6000, maxMemories: 30, maxConstraints: 10, autoCapture: true, mirror: true }
+const DEFAULTS = { maxChars: 6000, maxMemories: 30, maxConstraints: 10, autoCapture: true, mirror: true, recall: true, recallLimit: 5, nudge: true }
 
 // ---------------------------------------------------------------------------
 // Paths
@@ -557,10 +627,59 @@ function line(m) {
   return `- [${m.classification}] ${body} (id: ${m.id})`
 }
 
+// ---------------------------------------------------------------------------
+// Prompt-driven recall (automatic): pick memories relevant to the user's latest message
+// ---------------------------------------------------------------------------
+
+const STOP = new Set(("the and for with that this from into have has was were are you your our can could would should will " +
+  "please pls just also then than what when where which how why who not but all any some its it's let lets make fix find " +
+  "bug bugs issue error code file files function method class repo project app part help need want use using add new " +
+  "je jsem jsi jsme jste jsou byl byla bylo by bych aby ale ani nebo pro pri při ktery který ktera která které co jak kde " +
+  "kdy proc proč tak take také jen uz už ted teď prosim prosím najdi oprav udelej udělej pridej přidej chci muzes můžeš " +
+  "tento tato toto tady tam neco něco nejak nějak v ve na do od za se si to ten ta").split(" "))
+
+/** Up to `max` distinctive search terms from a prompt (identifiers kept, stop words dropped). */
+export function promptTerms(text, max = 8) {
+  const raw = String(text ?? "").replace(/```[\s\S]*?```/g, " ").slice(0, 4000)
+  const out = []
+  for (const w of words(raw)) {
+    if (w.length < 3 || STOP.has(w) || /^\d+$/.test(w)) continue
+    out.push(w)
+    if (out.length >= max) break
+  }
+  return out
+}
+
+const DURABLE_HINT = u(/\b(?:from now on|going forward|always|never|we decided|we agreed|the rule is|convention is|odted|odteď|vzdy|vždy|nikdy|rozhodli jsme|dohodli jsme|pravidlo je)\b/)
+
+/** True when a message states a lasting rule/decision that is not already an explicit "remember" request. */
+export function looksDurable(text) {
+  const t = String(text ?? "")
+  if (!t.trim() || t.length > 2000 || extractExplicit(t)) return false
+  return DURABLE_HINT.test(t.replace(/```[\s\S]*?```/g, " "))
+}
+
+/** Latest user text from a session request's messages (fallback when the prompt hook did not run). */
+export function lastUserText(messages) {
+  if (!Array.isArray(messages)) return ""
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m?.role !== "user") continue
+    if (typeof m.content === "string") return m.content
+    if (Array.isArray(m.content)) return m.content.filter((p) => p?.type === "text" && typeof p.text === "string").map((p) => p.text).join("\n")
+  }
+  return ""
+}
+
 export async function buildContext(store, options = {}) {
-  const { maxChars, maxMemories, maxConstraints } = { ...DEFAULTS, ...options }
+  const { maxChars, maxMemories, maxConstraints, recall, recallLimit } = { ...DEFAULTS, ...options }
+  const prompt = typeof options.prompt === "string" ? options.prompt : ""
+  const nudge = options.nudge !== false && prompt && looksDurable(prompt)
   const all = await store.list({ scope: "all", limit: 500 })
-  if (!all.length) return ""
+  if (!all.length) {
+    if (!nudge) return ""
+    return "<persistent_memory source=\"opencode-simple-memory\">\nThe user's latest message states a lasting rule or decision. If it is durable (not a one-off), save it with memory_add.\n</persistent_memory>"
+  }
   const ranked = [...all].sort(
     (a, b) =>
       TIER[a.classification] - TIER[b.classification] ||
@@ -579,6 +698,24 @@ export async function buildContext(store, options = {}) {
     picked.push(m)
     used += l.length + 1
   }
+  // Automatic recall: memories that match the user's latest message but did not make the always-on cut.
+  let relevant = []
+  if (recall !== false && prompt && picked.length < all.length) {
+    const terms = promptTerms(prompt)
+    if (terms.length) {
+      const shown = new Set(picked.map((m) => m.id))
+      const hits = await store.search({ query: terms.join(" "), scope: "all", limit: (recallLimit || 5) * 2 }).catch(() => [])
+      let budget = Math.max(600, Math.floor(maxChars / 4))
+      for (const m of hits) {
+        if (shown.has(m.id) || relevant.length >= (recallLimit || 5)) continue
+        const l = line(m)
+        if (l.length + 1 > budget) continue
+        budget -= l.length + 1
+        relevant.push(m)
+        shown.add(m.id)
+      }
+    }
+  }
   const global = picked.filter((m) => m.scope === "global")
   const project = picked.filter((m) => m.scope === "project")
   const parts = [
@@ -588,8 +725,10 @@ export async function buildContext(store, options = {}) {
   ]
   if (project.length) parts.push("", `## Project memory (${store.project})`, ...project.map(line))
   if (global.length) parts.push("", "## Global memory", ...global.map(line))
-  const omitted = all.length - picked.length
+  if (relevant.length) parts.push("", "## Recalled for this request (matched your latest message)", ...relevant.map(line))
+  const omitted = all.length - picked.length - relevant.length
   if (omitted > 0) parts.push("", `(${omitted} lower-priority memories not shown; use memory_search to find them.)`)
+  if (nudge) parts.push("", "The user's latest message states a lasting rule or decision. If it is durable (not a one-off), save it with memory_add.")
   parts.push("</persistent_memory>")
   return parts.join("\n")
 }
@@ -753,34 +892,45 @@ export default {
       mirror: options.mirror !== false,
     })
 
+    const TOOL_NAMES = defineTools(store).map((t) => t.name)
     await ctx.tool.transform((editor) => {
       // codemode: false keeps the tools on the model's native tool list (Code Mode is the default otherwise).
-      for (const tool of defineTools(store)) editor.add({ ...tool, options: { codemode: false } })
+      for (const tool of gateTools(PLUGIN_ID, defineTools(store))) editor.add({ ...tool, options: { codemode: false } })
     })
 
-    // Every agent-loop model request: inject the important memories (silent when there are none).
+    // Latest user prompt per session, so recall follows what the user is asking about right now.
+    const prompts = new Map()
+
+    // Every agent-loop model request: inject the important memories + the ones relevant to the latest prompt.
     await ctx.session.hook("context", async (event) => {
+      if (!pluginEnabled(PLUGIN_ID)) return hideTools(event, TOOL_NAMES)
       try {
-        const text = await buildContext(store, options)
+        const prompt = prompts.get(event?.sessionID) ?? lastUserText(event?.messages)
+        const text = await buildContext(store, { ...options, prompt })
         if (text && Array.isArray(event.system)) event.system.push({ type: "text", text })
       } catch (error) {
         console.error(`[${PLUGIN_ID}] could not load memory:`, error)
       }
     })
 
-    // User prompt admission: "remember that ..." / "zapamatuj si, že ..." is saved right away.
-    if (options.autoCapture !== false) {
-      await ctx.session.hook("prompt", async (event) => {
-        try {
-          const found = extractExplicit(event?.prompt?.text)
-          if (found && !looksLikeSecret(found.content)) {
-            await store.add({ ...found, scope: found.scope === "project" && !store.project ? undefined : found.scope, source: "explicit" })
-          }
-        } catch (error) {
-          console.error(`[${PLUGIN_ID}] could not capture memory:`, error)
+    // User prompt admission: remember the prompt for recall; "remember that ..." / "zapamatuj si, že ..." is saved right away.
+    await ctx.session.hook("prompt", async (event) => {
+      if (!pluginEnabled(PLUGIN_ID)) return
+      try {
+        const text = event?.prompt?.text
+        if (event?.sessionID && typeof text === "string") {
+          prompts.set(event.sessionID, text)
+          if (prompts.size > 64) prompts.delete(prompts.keys().next().value)
         }
-      })
-    }
+        if (options.autoCapture === false) return
+        const found = extractExplicit(text)
+        if (found && !looksLikeSecret(found.content)) {
+          await store.add({ ...found, scope: found.scope === "project" && !store.project ? undefined : found.scope, source: "explicit" })
+        }
+      } catch (error) {
+        console.error(`[${PLUGIN_ID}] could not capture memory:`, error)
+      }
+    })
 
     return () => store.close()
   },

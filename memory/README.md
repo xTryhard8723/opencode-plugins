@@ -112,7 +112,13 @@ On every agent model request, the plugin adds one `<persistent_memory>` block to
 - ordered by tier (constraints → preferences/decisions → learnings/procedures → facts), then importance and how often each was reinforced
 - capped at 6000 characters and 30 memories by default, with a note when lower-priority memories were left out (the agent can still find them with `memory_search`)
 
-The block is deterministic: it only changes when memories change, so provider prompt caching keeps working. If you have no memories, nothing is injected and no files are created.
+The always-on part is deterministic: it only changes when memories change, so provider prompt caching keeps working. If you have no memories, nothing is injected and no files are created.
+
+**Automatic recall from your prompt.** When you have more memories than fit in the block, the plugin also searches them with your latest message ("najdi bug ve FileExplorer…") and appends up to 5 matching ones that were left out, under `## Recalled for this request (matched your latest message)`. You don't need to ask "do you remember…"; the agent can still use `memory_search` on demand. Turn it off with the `recall: false` option.
+
+**Capture nudge.** When your message states a lasting rule or decision ("from now on we always…", "odteď vždy…", "we decided…") but is not an explicit "remember that…", one short line asks the agent to save it with `memory_add` if it is durable. Option `nudge: false` turns it off.
+
+**Plugin manager.** `/pm` switches memory off and on live: while it is off, no block is injected, nothing is captured and the memory tools are removed from requests.
 
 ### Tools for the agent
 
@@ -155,6 +161,9 @@ The plugin works without configuration. If you want to change the defaults, load
 | `maxMemories` | `30` | max memories injected per request |
 | `maxConstraints` | `10` | max constraints injected (true-mem's cap) |
 | `autoCapture` | `true` | save "remember that …" prompts automatically |
+| `recall` | `true` | add memories matching your latest message that did not fit in the block |
+| `recallLimit` | `5` | max recalled memories per request |
+| `nudge` | `true` | one-line hint to save lasting rules/decisions stated in your message |
 | `mirror` | `true` | write the `MEMORY.md` mirror |
 | `projectMemory` | `true` | set `false` to keep everything global |
 | `dir` | config dir + `/memory` | where `memory.db` lives |
