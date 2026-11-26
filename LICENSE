@@ -1,0 +1,38 @@
+MIT License
+
+Copyright (c) 2026 xTryhard8723 (Patrick Krist)
+
+Portions of the memory plugin (memory classifications, explicit "remember" phrases,
+reconsolidation thresholds and injection tiers) are adapted from true-mem,
+https://github.com/rizal72/true-mem
+Copyright (c) 2026 rizal72, also released under the MIT License.
+
+Portions of the speed plugin (line-range edits and the idea of shortened built-in
+tool descriptions) are adapted from OpenSlimedit,
+https://github.com/ASidorenkoCode/openslimedit
+Copyright (c) 2026 Artur, also released under the MIT License.
+
+The context-pruning strategies in the speed plugin (deduplication, purging
+failed-call inputs, placeholders in the outgoing request only) follow the
+documented behaviour of Dynamic Context Pruning,
+https://github.com/Tarquinen/opencode-dynamic-context-pruning (AGPL-3.0).
+They were re-implemented independently; no code from that project is included
+in this repository.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
