@@ -2,14 +2,15 @@
 
 Repository: <https://github.com/xTryhard8723/opencode-plugins>
 
-Six drop-in **OpenCode 2.x** plugins in one repo. Five are a single `.js` file, and the plugin manager is a small folder. Copy them into your plugins folder. No `npm install`, no build, no server, no API key.
+Nine drop-in **OpenCode 2.x** plugins in one repo. Six are a single `.js` file; the plugin manager, notify and todo-tracker are small folders (they also have a TUI part). Copy them into your plugins folder. No `npm install`, no build, no server, no API key.
 
-They **work by themselves in the background, driven by your prompts**. Say *"najdi bug ve FileExplorer, refresh stromu nefunguje"* and, before the model answers:
+They **work by themselves in the background, driven by your prompts**. Say *"najdi bug v OrderService, ukládání objednávky nefunguje"* and, before the model answers:
 - repo-index has looked up the matching project, its dependents and symbols;
-- memory has recalled what it knows about FileExplorer;
+- memory has recalled what it knows about OrderService;
 - the skill router has suggested `dotnet-debug`;
 - guard is watching every command;
-- pulse is ready to undo.
+- pulse is ready to undo;
+- auto-verify checks every file the agent writes, todo-tracker keeps the task list in your sidebar, and notify pings you when it is done.
 
 Every tool can still be called by hand, and everything can be switched on or off live with **`/pm`**.
 
@@ -21,8 +22,11 @@ Every tool can still be called by hand, and everything can be switched on or off
 | **[pulse](pulse/README.md)** | `pulse/pulse.js` | Git time-travel. Automatic checkpoint before every agent turn (tracked + untracked files), diff/restore any file or the whole tree, without touching your index, branch or stash. Pauses itself in huge repos so it never slows you down. Plus session telemetry. |
 | **[repo-index](repo-index/README.md)** | `repo-index/repo-index.js` | Instant navigation for huge multi-project solutions (168+ `.csproj`, WinForms + WCF). SQLite index of projects, the dependency graph in both directions, and symbols. In a large repo every request automatically gets a `<monorepo-navigator>` block with a lookup for your prompt. |
 | **[plugin manager](manager/README.md)** | `manager/` (`server.js`, `shared.js`, `tui.js`) | `/pm` in the TUI: switch any plugin on or off live, with no restart. New plugins appear automatically. Also includes the skill router, which suggests the matching skill for each prompt. |
+| **[auto-verify](auto-verify/README.md)** | `auto-verify/auto-verify.js` | Checks every file right after the agent edits it: JSON/JSONC, JS/TS syntax, XML (`.csproj`, `.xaml`, `.config`), Python, and a targeted `dotnet build` of the nearest `.csproj` for `.cs`. Errors go straight into the tool result, so the model fixes them before it says "done". |
+| **[notify](notify/README.md)** | `notify/` (`server.js`, `shared.js`, `tui.js`) | Windows toast / macOS / Linux notification + sound when a longer turn finishes, fails, or waits for your approval. **`/notify`** settings: on/off, mode (toast + sound, silent toast, sound only), volume, sound picker, minimum duration, test button. |
+| **[todo-tracker](todo-tracker/README.md)** | `todo-tracker/` (`server.js`, `shared.js`, `tui.js`, `panel.jsx`) | Live task list per session: ✓ done / ▶ in progress / ○ pending in a **sidebar panel** and in **`/todos`**, with a progress bar. Reminds the model not to finish while tasks are open, marks tasks handed to subagents, notices new TODO/FIXME comments. |
 
-All six work together. They were loaded side by side in `@opencode/cli` 2.4.2: each reports `"status": "active"` in `GET /api/plugin`, the 20 plugin tools have no name collisions, and the run logged no errors or warnings. Install any combination. They are written for Windows, macOS and Linux, but were tested on Linux only.
+All nine work together. They were loaded side by side in `@opencode/cli` 2.4.2: each reports `"status": "active"` in `GET /api/plugin` (manager, notify and todo-tracker with `"tui": true`), the 27 plugin tools have no name collisions with each other or with OpenCode's built-in tools, and the runs logged no errors or warnings. Install any combination. They are written for Windows, macOS and Linux, but were tested on Linux only.
 
 ## What runs automatically (and how to switch it off)
 
@@ -34,6 +38,9 @@ All six work together. They were loaded side by side in `@opencode/cli` 2.4.2: e
 | guard | checks every tool call before it runs, redacts secrets after | `/pm` (only you, not the agent), `OPENCODE_GUARD_MODE` |
 | pulse | checkpoint before the first change of each prompt; **pauses itself** in huge repos (> 5,000 files or > 20 .NET projects, or a checkpoint slower than 2 s) | `/pm`, `OPENCODE_PULSE_AUTO_CHECKPOINT=auto\|on\|off` |
 | speed | prunes dead weight from every outgoing request | `/pm`, `OPENCODE_SPEED=off` |
+| auto-verify | checks each file right after `write`/`edit`/`patch`; reports only failures | `/pm`, `OPENCODE_AUTOVERIFY=off`, `OPENCODE_AUTOVERIFY_DOTNET=off` |
+| todo-tracker | `<todo-tracker>` reminder while tasks are open; subagent calls that mention `T3` mark it in progress; new TODO/FIXME noticed | `/pm`, `OPENCODE_TODO_AUTO=off` |
+| notify | notification + sound after turns longer than 5 s, on errors, and when OpenCode waits for you | `/pm`, `/notify` |
 
 All injected context is budgeted:
 - the navigator is about 300 tokens;
@@ -59,6 +66,9 @@ A plugin dropped into the plugins folder shows up on its own. To make your own p
 | pulse | `pulse_checkpoint`, `pulse_checkpoints`, `pulse_diff`, `pulse_restore`, `pulse_stats` |
 | repo-index | `repo_index_build`, `repo_find_project`, `repo_project_graph`, `repo_find_symbol` |
 | plugin manager | `plugins_list`, `plugins_toggle` (cannot disable guard); TUI command `/pm` |
+| auto-verify | `verify_file`, `verify_status` |
+| notify | `notify_test`, `notify_status`; TUI command `/notify` |
+| todo-tracker | `todo_set`, `todo_update`, `todo_list`; TUI command `/todos` + sidebar panel |
 
 ## Install
 
@@ -71,30 +81,50 @@ gh repo clone xTryhard8723/opencode-plugins /tmp/opencode-plugins
 # or: git clone https://github.com/xTryhard8723/opencode-plugins.git /tmp/opencode-plugins
 ```
 
-Then copy the `.js` files you want (and the `manager/` folder) into your OpenCode plugins folder:
+Then copy the plugins you want into your OpenCode plugins folder. **Single-file plugins go directly into `plugins/`; folder plugins keep their own folder** (never put other plugins inside `manager/`):
+
+```text
+~/.config/opencode/plugins/            (Windows: %USERPROFILE%\.config\opencode\plugins\)
+├── memory.js
+├── speed.js
+├── guard.js
+├── pulse.js
+├── repo-index.js
+├── auto-verify.js
+├── manager/        server.js  shared.js  tui.js
+├── notify/         server.js  shared.js  tui.js
+└── todo-tracker/   server.js  shared.js  tui.js  panel.jsx
+```
+
 
 - every project: `~/.config/opencode/plugins/` (Windows: `%USERPROFILE%\.config\opencode\plugins\`)
 - one project only: `<project>/.opencode/plugins/`
 
 Install each plugin in **one** of the two places, not both. Restart OpenCode afterwards (`opencode service restart`, or close and reopen it).
 
-### macOS / Linux (bash or zsh): all six
+### macOS / Linux (bash or zsh): all nine
 
 ```bash
-mkdir -p ~/.config/opencode/plugins/manager
-for p in memory speed guard pulse repo-index; do cp /tmp/opencode-plugins/$p/$p.js ~/.config/opencode/plugins/; done
-cp /tmp/opencode-plugins/manager/{server.js,shared.js,tui.js} ~/.config/opencode/plugins/manager/
+D=~/.config/opencode/plugins
+mkdir -p $D/manager $D/notify $D/todo-tracker
+for p in memory speed guard pulse repo-index auto-verify; do cp /tmp/opencode-plugins/$p/$p.js $D/; done
+cp /tmp/opencode-plugins/manager/{server.js,shared.js,tui.js} $D/manager/
+cp /tmp/opencode-plugins/notify/{server.js,shared.js,tui.js} $D/notify/
+cp /tmp/opencode-plugins/todo-tracker/{server.js,shared.js,tui.js,panel.jsx} $D/todo-tracker/
 opencode service restart
 ```
 
-### Windows (PowerShell): all six
+### Windows (PowerShell): all nine
 
 ```powershell
 gh repo clone xTryhard8723/opencode-plugins "$env:TEMP\opencode-plugins"
 $dest = Join-Path $HOME ".config\opencode\plugins"
-New-Item -ItemType Directory -Force -Path (Join-Path $dest "manager") | Out-Null
-foreach ($p in "memory","speed","guard","pulse","repo-index") { Copy-Item "$env:TEMP\opencode-plugins\$p\$p.js" $dest -Force }
-foreach ($f in "server.js","shared.js","tui.js") { Copy-Item "$env:TEMP\opencode-plugins\manager\$f" (Join-Path $dest "manager") -Force }
+foreach ($p in "memory","speed","guard","pulse","repo-index","auto-verify") { Copy-Item "$env:TEMP\opencode-plugins\$p\$p.js" $dest -Force }
+$folders = @{ "manager" = "server.js","shared.js","tui.js"; "notify" = "server.js","shared.js","tui.js"; "todo-tracker" = "server.js","shared.js","tui.js","panel.jsx" }
+foreach ($d in $folders.Keys) {
+  New-Item -ItemType Directory -Force -Path (Join-Path $dest $d) | Out-Null
+  foreach ($f in $folders[$d]) { Copy-Item "$env:TEMP\opencode-plugins\$d\$f" (Join-Path $dest $d) -Force }
+}
 opencode service restart
 ```
 
@@ -108,12 +138,13 @@ If you set `OPENCODE_CONFIG_DIR` or `XDG_CONFIG_HOME`, use that config folder in
 
 ### Uninstall
 
-Delete the `.js` file(s) (and the `manager/` folder) from the plugins folder and restart OpenCode. To switch one off temporarily, use `/pm` instead.
+Delete the `.js` file(s) (and the `manager/`, `notify/`, `todo-tracker/` folders) from the plugins folder and restart OpenCode. To switch one off temporarily, use `/pm` instead.
 
 - Memories stay in `~/.config/opencode/memory/` until you delete that folder.
 - `speed.js` and `guard.js` store nothing on disk. Switch them off for one run with `OPENCODE_SPEED=off` / `OPENCODE_GUARD_MODE=off`.
 - repo-index databases live in `~/.cache/opencode/repo-index/` (Windows: `%LOCALAPPDATA%\opencode\repo-index\`); delete the folder to reset.
 - The plugin manager keeps its toggle state in `~/.config/opencode/plugins-state.json`.
+- notify keeps its `/notify` settings in `~/.config/opencode/notify-settings.json`; todo-tracker keeps one JSON per session in `~/.local/share/opencode/todo-tracker/`. auto-verify stores nothing.
 - `pulse.js` checkpoints live inside each repository's `.git` (hidden refs plus one JSON file). The [pulse README](pulse/README.md#configuration) shows how to remove them.
 
 ## What each plugin does
@@ -161,6 +192,23 @@ Context pruning inspired by [Dynamic Context Pruning](https://github.com/Tarquin
 - The agent tools `plugins_list` / `plugins_toggle` cannot switch off guard.
 - **Skill router:** a `<skill-hint>` for the installed skill that fits the prompt.
 
+### auto-verify: [full README](auto-verify/README.md)
+
+- After every successful `write` / `edit` / `patch`: JSON/JSONC parse with line/column, JS/TS syntax via the in-process `Bun.Transpiler`, XML well-formedness for `.csproj`/`.xaml`/`.config`/`.resx`, Python `ast.parse`, and for `.cs` a `dotnet build <nearest .csproj> --no-restore --no-dependencies` (max 5 folders up, 30 s timeout, 8 s cooldown, never a solution).
+- Only failures are appended to the tool result (first 15 lines); missing `dotnet`/`python` never fails a call.
+
+### notify: [full README](notify/README.md)
+
+- Event bus (`session.execution.*`, `permission.asked`, `form.created`) with an `experimental.idle` fallback; root sessions only.
+- Windows: hidden `powershell.exe -EncodedCommand` (WinRT toast → BalloonTip fallback, WPF `MediaPlayer` with real volume); macOS `osascript` + `afplay`; Linux `notify-send` + `paplay`. All text is passed as data, never through a shell.
+- `/notify` settings dialog with a test button; settings in `notify-settings.json`.
+
+### todo-tracker: [full README](todo-tracker/README.md)
+
+- `todo_set` / `todo_update` / `todo_list`, persisted per session; sidebar panel (`sidebar.content` slot, Solid JSX compiled by OpenCode's TUI) and `/todos`.
+- `<todo-tracker>` reminder while tasks are open; subagent assignment from `T3` mentions; new TODO/FIXME noticed in edited files.
+- OpenCode's own `todowrite` is experimental and off by default in 2.4.2; if you enable it, its lists are mirrored.
+
 Defaults work with no configuration. Optional settings are in each plugin's README.
 
 ## Development
@@ -172,23 +220,30 @@ bun guard/test.mjs
 bun pulse/test.mjs    # needs git
 bun repo-index/test.mjs
 bun manager/test.mjs
+bun auto-verify/test.mjs
+bun notify/test.mjs        # dry run: nothing is shown or played
+bun todo-tracker/test.mjs
 bun repo-index/bench.mjs 168 15   # benchmark on a synthetic 168-project solution
 ```
 
 `test.mjs`, `bench.mjs`, `fixture.mjs` and `manager/toggle-snippet.js` are not needed at runtime.
 
-Last verified on 2026-11-26 on Bun 1.4.4 and Node 24.22.1, all passing: memory 17, speed 14, guard 11, pulse 11, repo-index 10 and manager 7 test groups.
+Last verified on 2026-11-27 on Bun 1.4.4 and Node 24.22.1, all passing: memory 17, speed 14, guard 11, pulse 11, repo-index 10, manager 7, auto-verify 10, notify 7 and todo-tracker 7 test groups.
 
-End-to-end in `@opencode/cli` 2.4.2, with all six plugins and 15 skills loaded together against a scripted mock model:
-- **Load and logs:** 0 ERROR/WARN log lines; 20 plugin tools with no duplicates.
+End-to-end in `@opencode/cli` 2.4.2, with all nine plugins and 16 skills loaded together against a scripted mock model:
+- **Load and logs:** all nine report `active` in `GET /api/plugin` (manager, notify, todo-tracker with `"tui": true`); 0 ERROR/WARN log lines; 27 plugin tools, no duplicates with each other or with the built-in tools.
 - **Big repo (168-project solution):**
   - the navigator and lookup were present on every request;
-  - memory recall surfaced the FileExplorer memory, and `<skill-hint>` suggested `dotnet-debug`;
+  - memory recall surfaced the matching memory, and `<skill-hint>` suggested `dotnet-debug`;
   - a class written by the agent was found by `repo_find_symbol` in the very next step;
   - pulse auto-checkpoints paused, and guard blocked `.env`.
-- **Live toggles:** disabling memory or repo-index removed its tools and context from the next request, and re-enabling brought them back on the next request. The agent was refused when it tried to disable guard.
+- **auto-verify:** broken JSON, broken JS and mismatched XML written by the agent were reported in the same tool result with line/column; the fixed files stayed silent.
+- **todo-tracker:** `todo_set` / `todo_update` drove the `<todo-tracker done= total= open=>` block on every request; a FIXME written by the agent was noticed; in the real TUI the sidebar panel updated live and `/todos` changed statuses.
+- **notify:** a "finished" notification was planned from the real event stream (dry run); in the real TUI `/notify` changed mode and volume and saved `notify-settings.json`.
+- **Live toggles:** disabling memory, repo-index, auto-verify, notify or todo-tracker in `/pm` removed its tools and context from the next request (and hid the todo panel); re-enabling brought them back. The agent was refused when it tried to disable guard.
 - **Tiny repo:** no navigator, while the tools still worked.
 - **TUI:** `/pm` was exercised in the real TUI through tmux: soft toggle, hard toggle of a third-party plugin with a live unload and reload, and auto-discovery of a new file.
+- **Not tested on real Windows/macOS:** the Windows toast + `MediaPlayer` script was parsed and run with PowerShell 7 on Linux only; `dotnet build` was exercised with a stand-in `dotnet`.
 
 ## Credits
 
