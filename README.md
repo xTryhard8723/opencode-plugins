@@ -74,7 +74,7 @@ A plugin dropped into the plugins folder shows up on its own. To make your own p
 
 You need OpenCode 2.x. The plugins were tested with `@opencode/cli` 2.4.2.
 
-The repository is private, so download it while signed in (`gh auth login` once, or use your normal git credentials):
+The repository is private, so clone it while signed in (`gh auth login` once, or your normal git credentials), or download the Release ZIP while signed in:
 
 ```bash
 gh repo clone xTryhard8723/opencode-plugins /tmp/opencode-plugins
@@ -116,19 +116,21 @@ opencode service restart
 
 ### Windows (PowerShell): all nine
 
+The bundled `install.ps1` (also in the GitHub Release ZIP) copies **only missing** plugins and **never overwrites** existing files or folders, so local edits and any extra plugins you already have (for example a custom sidebar plugin) stay intact. Folder plugins are installed with runtime files only (`server.js` / `shared.js` / `tui.js`, plus `panel.jsx` for todo-tracker) — tests and READMEs are not copied into `plugins/`.
+
+Extract the Release ZIP (or clone the repo), then:
+
 ```powershell
-gh repo clone xTryhard8723/opencode-plugins "$env:TEMP\opencode-plugins"
-$dest = Join-Path $HOME ".config\opencode\plugins"
-foreach ($p in "memory","speed","guard","pulse","repo-index","auto-verify") { Copy-Item "$env:TEMP\opencode-plugins\$p\$p.js" $dest -Force }
-$folders = @{ "manager" = "server.js","shared.js","tui.js"; "notify" = "server.js","shared.js","tui.js"; "todo-tracker" = "server.js","shared.js","tui.js","panel.jsx" }
-foreach ($d in $folders.Keys) {
-  New-Item -ItemType Directory -Force -Path (Join-Path $dest $d) | Out-Null
-  foreach ($f in $folders[$d]) { Copy-Item "$env:TEMP\opencode-plugins\$d\$f" (Join-Path $dest $d) -Force }
-}
+Set-Location path\to\opencode-plugins
+# If the execution policy blocks it:
+#   powershell -ExecutionPolicy Bypass -File .\install.ps1
+.\install.ps1
 opencode service restart
 ```
 
-To install only some of them, change the list (`for p in guard pulse` / `foreach ($p in "guard","pulse")`).
+Preview with `.\install.ps1 -DryRun`. To install into a different OpenCode config dir or a project's `.opencode` folder, pass `-TargetRoot <path>`. Compatible with Windows PowerShell 5.1 and PowerShell 7+. After a restart, use `/pm` to manage plugins, `/notify` for notification settings, and `/todos` for the task list.
+
+To install only some of them on macOS/Linux, change the list in the bash snippet (`for p in guard pulse`). On Windows, `install.ps1` already skips anything you already have; to add just one plugin by hand, copy only that file or folder from the layout above.
 
 ### One project only
 
