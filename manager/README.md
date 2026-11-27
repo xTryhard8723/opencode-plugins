@@ -38,7 +38,7 @@ Features
 
 | mode | used for | how | speed |
 |---|---|---|---|
-| **soft** | plugins that carry the `opencode-plugin-manager:soft-toggle` marker: memory, speed, guard, pulse, repo-index, the skill router (and anything you add the snippet to) | writes `<config>/plugins-state.json` (`{"version":1,"disabled":[...]}`); each plugin checks it on every hook call (one `stat()`, JSON re-read only when the file changed) | next model request / tool call |
+| **soft** | plugins that carry the `opencode-plugin-manager:soft-toggle` marker: memory, speed, guard, pulse, repo-index, auto-verify, notify, todo-tracker, the skill router (and anything you add the snippet to) | writes `<config>/plugins-state.json` (`{"version":1,"disabled":[...]}`); each plugin checks it on every hook call (one `stat()`, JSON re-read only when the file changed) | next model request / tool call |
 | **hard** | any other plugin | adds or removes `"-<id>"` in the **global** `opencode.json` (or `opencode.jsonc`, comments kept) | ~1 s supervisor reload |
 
 A soft-disabled plugin stays loaded but goes quiet: no injected context, no automatic actions, and its tools
