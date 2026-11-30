@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     Copies missing single-file plugins into <TargetRoot>\plugins\<name>.js and
-    folder plugins (manager, notify, todo-tracker) into <TargetRoot>\plugins\<folder>\
+    folder plugins (manager, notify, todo-tracker, stash-session, session-finder) into <TargetRoot>\plugins\<folder>\
     with runtime files only. Any file or folder that already exists is left
     completely untouched (including local edits and custom plugins).
 
@@ -93,7 +93,10 @@ $SingleFilePlugins = @(
 $FolderPlugins = @(
     @{ Name = "manager";      Files = @("server.js", "shared.js", "tui.js") },
     @{ Name = "notify";       Files = @("server.js", "shared.js", "tui.js") },
-    @{ Name = "todo-tracker"; Files = @("server.js", "shared.js", "tui.js", "panel.jsx") }
+    @{ Name = "todo-tracker"; Files = @("server.js", "shared.js", "tui.js", "panel.jsx") },
+    @{ Name = "stash-session"; Files = @("server.js", "shared.js", "tui.js") },
+    @{ Name = "session-finder"; Files = @("server.js", "shared.js", "tui.js") },
+    @{ Name = "jira-comment"; Files = @("server.js", "shared.js", "tui.js") }
 )
 
 Write-Host ""
@@ -167,7 +170,7 @@ if ($DryRun) {
 }
 elseif ($script:Added -gt 0) {
     Write-Host "Restart OpenCode to pick up the new plugins:  opencode service restart"
-    Write-Host "Then use /pm to manage plugins, /notify for notification settings, and /todos for the task list."
+    Write-Host "Then use /pm to manage plugins, /notify for notification settings, /todos for the task list, /park + /resume to put work aside, and /find to search past sessions."
 }
 else {
     Write-Host "Nothing new to install. Existing plugins were left untouched."

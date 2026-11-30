@@ -25,6 +25,8 @@ Every tool can still be called by hand, and everything can be switched on or off
 | **[auto-verify](auto-verify/README.md)** | `auto-verify/auto-verify.js` | Checks every file right after the agent edits it: JSON/JSONC, JS/TS syntax, XML (`.csproj`, `.xaml`, `.config`), Python, and a targeted `dotnet build` of the nearest `.csproj` for `.cs`. Errors go straight into the tool result, so the model fixes them before it says "done". |
 | **[notify](notify/README.md)** | `notify/` (`server.js`, `shared.js`, `tui.js`) | Windows toast / macOS / Linux notification + sound when a longer turn finishes, fails, or waits for your approval. **`/notify`** settings: on/off, mode (toast + sound, silent toast, sound only), volume, sound picker, minimum duration, test button. **`/notify-test`** self-test shows the exact result or error. |
 | **[todo-tracker](todo-tracker/README.md)** | `todo-tracker/` (`server.js`, `shared.js`, `tui.js`, `panel.jsx`) | Live task list per session: ✓ done / ▶ in progress / ○ pending in a **sidebar panel** and in **`/todos`**, with a progress bar. Reminds the model not to finish while tasks are open, marks tasks handed to subagents, notices new TODO/FIXME comments. |
+| **[jira-comment](jira-comment/README.md)** | `jira-comment/` (`server.js`, `shared.js`, `tui.js`) | **`/jira-comment [TICKET]`**: short changelog comment on the Jira ticket (Done / Not done / Commits / Notes) from the session's todo-tracker tasks and the branch's commits + diff stat. Preview dialog, posts only after **Post**: through your Jira MCP tool (via the agent) or the Jira REST API (Cloud v3 / Server-DC v2). |
+| **[stash-session](stash-session/README.md)** | `stash-session/` (`server.js`, `shared.js`, `tui.js`) | **`/park [name]`** puts unfinished work aside: git stash incl. untracked files, the session's tasks, branch and a note. **`/resume [name]`** brings it back: switches branch, restores files (stash dropped only after a clean apply, kept on conflicts), merges the tasks, jumps to the original session. |
 
 All nine work together. They were loaded side by side in `@opencode/cli` 2.4.2: each reports `"status": "active"` in `GET /api/plugin` (manager, notify and todo-tracker with `"tui": true`), the 27 plugin tools have no name collisions with each other or with OpenCode's built-in tools, and the runs logged no errors or warnings. Install any combination. They are written for Windows, macOS and Linux, but were tested on Linux only.
 
@@ -41,6 +43,7 @@ All nine work together. They were loaded side by side in `@opencode/cli` 2.4.2: 
 | auto-verify | checks each file right after `write`/`edit`/`patch`; reports only failures | `/pm`, `OPENCODE_AUTOVERIFY=off`, `OPENCODE_AUTOVERIFY_DOTNET=off` |
 | todo-tracker | `<todo-tracker>` reminder while tasks are open; subagent calls that mention `T3` mark it in progress; new TODO/FIXME noticed | `/pm`, `OPENCODE_TODO_AUTO=off` |
 | notify | notification + sound after turns longer than 5 s, on errors, and when OpenCode waits for you | `/pm`, `/notify` |
+| stash-session | one `<stash-session>` line while work is parked for this project (nothing is parked or resumed on its own) | `/pm`, `OPENCODE_PARK_HINT=off` |
 
 All injected context is budgeted:
 - the navigator is about 300 tokens;
@@ -69,6 +72,8 @@ A plugin dropped into the plugins folder shows up on its own. To make your own p
 | auto-verify | `verify_file`, `verify_status` |
 | notify | `notify_test` (self-test with diagnostics), `notify_status`; TUI commands `/notify`, `/notify-test` |
 | todo-tracker | `todo_set`, `todo_update`, `todo_list`; TUI command `/todos` + sidebar panel |
+| jira-comment | `jira_comment` (preview; post only after your approval); TUI command `/jira-comment` |
+| stash-session | `session_park`, `session_resume`, `session_parked_list`, `session_park_discard` (asks for approval); TUI commands `/park`, `/resume` |
 
 ## Install
 
@@ -93,6 +98,7 @@ Then copy the plugins you want into your OpenCode plugins folder. **Single-file 
 ├── auto-verify.js
 ├── manager/        server.js  shared.js  tui.js
 ├── notify/         server.js  shared.js  tui.js
+├── stash-session/  server.js  shared.js  tui.js
 └── todo-tracker/   server.js  shared.js  tui.js  panel.jsx
 ```
 
@@ -106,11 +112,12 @@ Install each plugin in **one** of the two places, not both. Restart OpenCode aft
 
 ```bash
 D=~/.config/opencode/plugins
-mkdir -p $D/manager $D/notify $D/todo-tracker
+mkdir -p $D/manager $D/notify $D/todo-tracker $D/stash-session
 for p in memory speed guard pulse repo-index auto-verify; do cp /tmp/opencode-plugins/$p/$p.js $D/; done
 cp /tmp/opencode-plugins/manager/{server.js,shared.js,tui.js} $D/manager/
 cp /tmp/opencode-plugins/notify/{server.js,shared.js,tui.js} $D/notify/
 cp /tmp/opencode-plugins/todo-tracker/{server.js,shared.js,tui.js,panel.jsx} $D/todo-tracker/
+cp /tmp/opencode-plugins/stash-session/{server.js,shared.js,tui.js} $D/stash-session/
 opencode service restart
 ```
 
@@ -212,6 +219,23 @@ Context pruning inspired by [Dynamic Context Pruning](https://github.com/Tarquin
 - `<todo-tracker>` reminder while tasks are open; subagent assignment from `T3` mentions; new TODO/FIXME noticed in edited files.
 - OpenCode's own `todowrite` is experimental and off by default in 2.4.2; if you enable it, its lists are mirrored.
 
+### jira-comment: [full README](jira-comment/README.md)
+
+- `/jira-comment [TICKET] [note]` (ticket from the branch `pkr/PROJ-123` / `feature/proj-123-…` when omitted): Done / Not done / remaining from todo-tracker, commits from `git log <base>..HEAD` with the `PROJ-123 | ` prefix stripped, `git diff --shortstat`, notes. Layout from an optional Markdown template (`~/.config/opencode/jira-comment-template.md`).
+- Never posts without confirmation: preview dialog → *Post*; the `jira_comment` tool asks through OpenCode's permission prompt, and the plugin forces "ask" for it even under allow-all rules.
+- Posting: a 2.4.2 plugin cannot call MCP tools directly (`ctx.mcp` is list + config only), so the approved text goes to the agent, which posts it with your Jira MCP tool; fallback is the Jira REST API (`JIRA_BASE_URL`, `JIRA_API_TOKEN`, `JIRA_EMAIL`; ADF body for Cloud v3, wiki markup for Server/DC v2). Not yet tried against a real Jira.
+
+### stash-session: [full README](stash-session/README.md)
+
+- `/park [name]`: note dialog (prefilled from the tasks), then `git stash push --include-untracked -m "opencode-park: <name> [<id>]"`, plus a copy of the todo-tracker tasks, session id, branch and note in `~/.local/share/opencode/stash-session/`.
+- `/resume [name]`: picker, then offers to park changes that are in the way, switch back to the parked branch, and continue in the original session (`ctx.ui.router.navigate`). Applies by stash sha, drops the stash only after a clean apply, keeps it on conflicts (resolve, then `/resume` again). It checks first for untracked-file collisions, unmerged files and a merge/rebase in progress, and changes nothing if one fails.
+- OpenCode 2.4.2's built-in `/sessions` also has the alias `resume`, so the slash popup lists two `/resume` rows. `/resume <name>` always runs this plugin; for plain `/resume`, pick the *Pick parked work…* row (or `ctrl+p` → *Resume parked work*).
+
+### session-finder: [full README](session-finder/README.md)
+
+- `/find <words>` searches all past sessions (every project); `/find --current <words>` searches the open session; bare `/find` asks for the scope first. Enter opens the session, ctrl+y adds its summary to the current one.
+- Tools `session_search` (`scope`: `all` / `current` / `project`) and `session_summary`; a local full-text index refreshed in the background, plus a one-line hint when your prompt refers to earlier work.
+
 Defaults work with no configuration. Optional settings are in each plugin's README.
 
 ## Development
@@ -226,6 +250,7 @@ bun manager/test.mjs
 bun auto-verify/test.mjs
 bun notify/test.mjs        # nothing is shown or played; runs the Windows script in pwsh if installed
 bun todo-tracker/test.mjs
+bun jira-comment/test.mjs  # needs git; Jira HTTP is mocked
 bun repo-index/bench.mjs 168 15   # benchmark on a synthetic 168-project solution
 ```
 
