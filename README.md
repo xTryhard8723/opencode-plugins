@@ -2,7 +2,7 @@
 
 Repository: <https://github.com/xTryhard8723/opencode-plugins>
 
-Nine drop-in **OpenCode 2.x** plugins in one repo. Six are a single `.js` file; the plugin manager, notify and todo-tracker are small folders (they also have a TUI part). Copy them into your plugins folder. No `npm install`, no build, no server, no API key.
+Twelve drop-in **OpenCode 2.x** plugins in one repo. Six are a single `.js` file; the other six (plugin manager, notify, todo-tracker, jira-comment, stash-session and session-finder) are small folders with a TUI part. Copy them into your plugins folder. No `npm install`, no build, no server, no API key.
 
 They **work by themselves in the background, driven by your prompts**. Say *"najdi bug v OrderService, ukládání objednávky nefunguje"* and, before the model answers:
 - repo-index has looked up the matching project, its dependents and symbols;
@@ -27,8 +27,9 @@ Every tool can still be called by hand, and everything can be switched on or off
 | **[todo-tracker](todo-tracker/README.md)** | `todo-tracker/` (`server.js`, `shared.js`, `tui.js`, `panel.jsx`) | Live task list per session: ✓ done / ▶ in progress / ○ pending in a **sidebar panel** and in **`/todos`**, with a progress bar. Reminds the model not to finish while tasks are open, marks tasks handed to subagents, notices new TODO/FIXME comments. |
 | **[jira-comment](jira-comment/README.md)** | `jira-comment/` (`server.js`, `shared.js`, `tui.js`) | **`/jira-comment [TICKET]`**: short changelog comment on the Jira ticket (Done / Not done / Commits / Notes) from the session's todo-tracker tasks and the branch's commits + diff stat. Preview dialog, posts only after **Post**: through your Jira MCP tool (via the agent) or the Jira REST API (Cloud v3 / Server-DC v2). |
 | **[stash-session](stash-session/README.md)** | `stash-session/` (`server.js`, `shared.js`, `tui.js`) | **`/park [name]`** puts unfinished work aside: git stash incl. untracked files, the session's tasks, branch and a note. **`/resume [name]`** brings it back: switches branch, restores files (stash dropped only after a clean apply, kept on conflicts), merges the tasks, jumps to the original session. |
+| **[session-finder](session-finder/README.md)** | `session-finder/` (`server.js`, `shared.js`, `tui.js`) | **`/find`**: full-text search over your past sessions. Choose all sessions or only the open one (`--all` / `--current`, or you are asked). Enter opens the session, ctrl+y adds its summary to the current one. The agent can search too, with `session_search` and `session_summary`. |
 
-All nine work together. They were loaded side by side in `@opencode/cli` 2.4.2: each reports `"status": "active"` in `GET /api/plugin` (manager, notify and todo-tracker with `"tui": true`), the 27 plugin tools have no name collisions with each other or with OpenCode's built-in tools, and the runs logged no errors or warnings. Install any combination. They are written for Windows, macOS and Linux, but were tested on Linux only.
+The first nine were loaded side by side in `@opencode/cli` 2.4.2: each reports `"status": "active"` in `GET /api/plugin` (manager, notify and todo-tracker with `"tui": true`), their 27 plugin tools have no name collisions with each other or with OpenCode's built-in tools, and the runs logged no errors or warnings. jira-comment, stash-session and session-finder (7 more tools) were tested on their own (session-finder also in a real TUI), not yet all twelve together. Install any combination. They are written for Windows, macOS and Linux, but were tested on Linux only.
 
 ## What runs automatically (and how to switch it off)
 
@@ -74,6 +75,7 @@ A plugin dropped into the plugins folder shows up on its own. To make your own p
 | todo-tracker | `todo_set`, `todo_update`, `todo_list`; TUI command `/todos` + sidebar panel |
 | jira-comment | `jira_comment` (preview; post only after your approval); TUI command `/jira-comment` |
 | stash-session | `session_park`, `session_resume`, `session_parked_list`, `session_park_discard` (asks for approval); TUI commands `/park`, `/resume` |
+| session-finder | `session_search`, `session_summary`; TUI command `/find` |
 
 ## Install
 
@@ -99,6 +101,8 @@ Then copy the plugins you want into your OpenCode plugins folder. **Single-file 
 ├── manager/        server.js  shared.js  tui.js
 ├── notify/         server.js  shared.js  tui.js
 ├── stash-session/  server.js  shared.js  tui.js
+├── session-finder/ server.js  shared.js  tui.js
+├── jira-comment/   server.js  shared.js  tui.js
 └── todo-tracker/   server.js  shared.js  tui.js  panel.jsx
 ```
 
@@ -108,20 +112,22 @@ Then copy the plugins you want into your OpenCode plugins folder. **Single-file 
 
 Install each plugin in **one** of the two places, not both. Restart OpenCode afterwards (`opencode service restart`, or close and reopen it).
 
-### macOS / Linux (bash or zsh): all nine
+### macOS / Linux (bash or zsh): all twelve
 
 ```bash
 D=~/.config/opencode/plugins
-mkdir -p $D/manager $D/notify $D/todo-tracker $D/stash-session
+mkdir -p $D/manager $D/notify $D/todo-tracker $D/stash-session $D/session-finder $D/jira-comment
 for p in memory speed guard pulse repo-index auto-verify; do cp /tmp/opencode-plugins/$p/$p.js $D/; done
 cp /tmp/opencode-plugins/manager/{server.js,shared.js,tui.js} $D/manager/
 cp /tmp/opencode-plugins/notify/{server.js,shared.js,tui.js} $D/notify/
 cp /tmp/opencode-plugins/todo-tracker/{server.js,shared.js,tui.js,panel.jsx} $D/todo-tracker/
 cp /tmp/opencode-plugins/stash-session/{server.js,shared.js,tui.js} $D/stash-session/
+cp /tmp/opencode-plugins/session-finder/{server.js,shared.js,tui.js} $D/session-finder/
+cp /tmp/opencode-plugins/jira-comment/{server.js,shared.js,tui.js} $D/jira-comment/
 opencode service restart
 ```
 
-### Windows (PowerShell): all nine
+### Windows (PowerShell): all twelve
 
 The bundled `install.ps1` (also in the GitHub Release ZIP) copies **only missing** plugins and **never overwrites** existing files or folders, so local edits and any extra plugins you already have (for example a custom sidebar plugin) stay intact. Folder plugins are installed with runtime files only (`server.js` / `shared.js` / `tui.js`, plus `panel.jsx` for todo-tracker) — tests and READMEs are not copied into `plugins/`.
 
@@ -266,14 +272,16 @@ bun auto-verify/test.mjs
 bun notify/test.mjs        # nothing is shown or played; runs the Windows script in pwsh if installed
 bun todo-tracker/test.mjs
 bun jira-comment/test.mjs  # needs git; Jira HTTP is mocked
+bun stash-session/test.mjs # needs git
+bun session-finder/test.mjs
 bun repo-index/bench.mjs 168 15   # benchmark on a synthetic 168-project solution
 ```
 
 `test.mjs`, `bench.mjs`, `fixture.mjs` and `manager/toggle-snippet.js` are not needed at runtime.
 
-Last verified on 2026-11-30 on Bun 1.4.4 and Node 24.22.1, all passing: memory 17, speed 14, guard 11, pulse 11, repo-index 10, manager 7, auto-verify 10, notify 10 and todo-tracker 7 test groups.
+Last verified on 2026-11-30 on Bun 1.4.4 and Node 24.22.1, all passing: memory 17, speed 14, guard 11, pulse 11, repo-index 10, manager 7, auto-verify 10, notify 10 and todo-tracker 7 test groups. Since then jira-comment (17), stash-session (18) and session-finder (14) were added; they passed when they were written, and I did not rerun all twelve suites together.
 
-End-to-end in `@opencode/cli` 2.4.2, with all nine plugins and 16 skills loaded together against a scripted mock model:
+End-to-end in `@opencode/cli` 2.4.2, with the first nine plugins and 16 skills loaded together against a scripted mock model:
 - **Load and logs:** all nine report `active` in `GET /api/plugin` (manager, notify, todo-tracker with `"tui": true`); 0 ERROR/WARN log lines; 27 plugin tools, no duplicates with each other or with the built-in tools.
 - **Big repo (168-project solution):**
   - the navigator and lookup were present on every request;
