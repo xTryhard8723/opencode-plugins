@@ -23,7 +23,7 @@ Every tool can still be called by hand, and everything can be switched on or off
 | **[repo-index](repo-index/README.md)** | `repo-index/repo-index.js` | Instant navigation for huge multi-project solutions (168+ `.csproj`, WinForms + WCF). SQLite index of projects, the dependency graph in both directions, and symbols. In a large repo every request automatically gets a `<monorepo-navigator>` block with a lookup for your prompt. |
 | **[plugin manager](manager/README.md)** | `manager/` (`server.js`, `shared.js`, `tui.js`) | `/pm` in the TUI: switch any plugin on or off live, with no restart. New plugins appear automatically. Also includes the skill router, which suggests the matching skill for each prompt. |
 | **[auto-verify](auto-verify/README.md)** | `auto-verify/auto-verify.js` | Checks every file right after the agent edits it: JSON/JSONC, JS/TS syntax, XML (`.csproj`, `.xaml`, `.config`), Python, and a targeted `dotnet build` of the nearest `.csproj` for `.cs`. Errors go straight into the tool result, so the model fixes them before it says "done". |
-| **[notify](notify/README.md)** | `notify/` (`server.js`, `shared.js`, `tui.js`) | Windows toast / macOS / Linux notification + sound when a longer turn finishes, fails, or waits for your approval. **`/notify`** settings: on/off, mode (toast + sound, silent toast, sound only), volume, sound picker, minimum duration, test button. |
+| **[notify](notify/README.md)** | `notify/` (`server.js`, `shared.js`, `tui.js`) | Windows toast / macOS / Linux notification + sound when a longer turn finishes, fails, or waits for your approval. **`/notify`** settings: on/off, mode (toast + sound, silent toast, sound only), volume, sound picker, minimum duration, test button. **`/notify-test`** self-test shows the exact result or error. |
 | **[todo-tracker](todo-tracker/README.md)** | `todo-tracker/` (`server.js`, `shared.js`, `tui.js`, `panel.jsx`) | Live task list per session: ✓ done / ▶ in progress / ○ pending in a **sidebar panel** and in **`/todos`**, with a progress bar. Reminds the model not to finish while tasks are open, marks tasks handed to subagents, notices new TODO/FIXME comments. |
 
 All nine work together. They were loaded side by side in `@opencode/cli` 2.4.2: each reports `"status": "active"` in `GET /api/plugin` (manager, notify and todo-tracker with `"tui": true`), the 27 plugin tools have no name collisions with each other or with OpenCode's built-in tools, and the runs logged no errors or warnings. Install any combination. They are written for Windows, macOS and Linux, but were tested on Linux only.
@@ -67,7 +67,7 @@ A plugin dropped into the plugins folder shows up on its own. To make your own p
 | repo-index | `repo_index_build`, `repo_find_project`, `repo_project_graph`, `repo_find_symbol` |
 | plugin manager | `plugins_list`, `plugins_toggle` (cannot disable guard); TUI command `/pm` |
 | auto-verify | `verify_file`, `verify_status` |
-| notify | `notify_test`, `notify_status`; TUI command `/notify` |
+| notify | `notify_test` (self-test with diagnostics), `notify_status`; TUI commands `/notify`, `/notify-test` |
 | todo-tracker | `todo_set`, `todo_update`, `todo_list`; TUI command `/todos` + sidebar panel |
 
 ## Install
@@ -202,8 +202,9 @@ Context pruning inspired by [Dynamic Context Pruning](https://github.com/Tarquin
 ### notify: [full README](notify/README.md)
 
 - Event bus (`session.execution.*`, `permission.asked`, `form.created`) with an `experimental.idle` fallback; root sessions only.
-- Windows: hidden `powershell.exe -EncodedCommand` (WinRT toast → BalloonTip fallback, WPF `MediaPlayer` with real volume); macOS `osascript` + `afplay`; Linux `notify-send` + `paplay`. All text is passed as data, never through a shell.
-- `/notify` settings dialog with a test button; settings in `notify-settings.json`.
+- Windows: `powershell.exe -EncodedCommand` (Windows PowerShell 5.1) with its own hidden console (WinRT toast with PowerShell's registered app id → BalloonTip fallback; `SoundPlayer` at 100 %, WPF `MediaPlayer` with real volume below). Every step reports its result; failures are logged to `notify-errors.log` and shown, never silent. macOS `osascript` + `afplay`; Linux `notify-send` + `paplay`. All text is passed as data, never through a shell.
+- `/notify` settings dialog with a test button; settings in `notify-settings.json`. `/notify-test` (or the `notify_test` tool) shows one toast, plays one sound and reports the exact result.
+- 1.0.1 fixes "nothing happens on Windows": the process used to be spawned detached, and a detached `powershell.exe` has no console and exits without running anything.
 
 ### todo-tracker: [full README](todo-tracker/README.md)
 
@@ -223,14 +224,14 @@ bun pulse/test.mjs    # needs git
 bun repo-index/test.mjs
 bun manager/test.mjs
 bun auto-verify/test.mjs
-bun notify/test.mjs        # dry run: nothing is shown or played
+bun notify/test.mjs        # nothing is shown or played; runs the Windows script in pwsh if installed
 bun todo-tracker/test.mjs
 bun repo-index/bench.mjs 168 15   # benchmark on a synthetic 168-project solution
 ```
 
 `test.mjs`, `bench.mjs`, `fixture.mjs` and `manager/toggle-snippet.js` are not needed at runtime.
 
-Last verified on 2026-11-27 on Bun 1.4.4 and Node 24.22.1, all passing: memory 17, speed 14, guard 11, pulse 11, repo-index 10, manager 7, auto-verify 10, notify 7 and todo-tracker 7 test groups.
+Last verified on 2026-11-30 on Bun 1.4.4 and Node 24.22.1, all passing: memory 17, speed 14, guard 11, pulse 11, repo-index 10, manager 7, auto-verify 10, notify 10 and todo-tracker 7 test groups.
 
 End-to-end in `@opencode/cli` 2.4.2, with all nine plugins and 16 skills loaded together against a scripted mock model:
 - **Load and logs:** all nine report `active` in `GET /api/plugin` (manager, notify, todo-tracker with `"tui": true`); 0 ERROR/WARN log lines; 27 plugin tools, no duplicates with each other or with the built-in tools.
@@ -245,7 +246,7 @@ End-to-end in `@opencode/cli` 2.4.2, with all nine plugins and 16 skills loaded 
 - **Live toggles:** disabling memory, repo-index, auto-verify, notify or todo-tracker in `/pm` removed its tools and context from the next request (and hid the todo panel); re-enabling brought them back. The agent was refused when it tried to disable guard.
 - **Tiny repo:** no navigator, while the tools still worked.
 - **TUI:** `/pm` was exercised in the real TUI through tmux: soft toggle, hard toggle of a third-party plugin with a live unload and reload, and auto-discovery of a new file.
-- **Not tested on real Windows/macOS:** the Windows toast + `MediaPlayer` script was parsed and run with PowerShell 7 on Linux only; `dotnet build` was exercised with a stand-in `dotnet`.
+- **Not tested on real Windows/macOS:** the Windows notify script was parsed and run with PowerShell 7 on Linux only (every step reports, the injection probe stays inert); the toast and sound themselves were not seen or heard on Windows. Use `/notify-test` to check. `dotnet build` was exercised with a stand-in `dotnet`.
 
 ## Credits
 
