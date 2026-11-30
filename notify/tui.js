@@ -7,11 +7,15 @@
 // "Send test notification" row (also ctrl+t anywhere in the dialog) that plays exactly what you picked.
 // Everything is saved to <config>/notify-settings.json; the server side reads it on the next event, no restart.
 //
+//   /notify-test   (or ctrl+p -> "Notification self-test")   one toast + one sound, then a dialog with the exact result
+//                  (PowerShell report per step, exit code, stderr). The test row / ctrl+t in /notify waits for the
+//                  result too: a toast on success, the same diagnostics dialog on failure.
+//
 // TUI contract used (from @opencode/plugin/tui 2.4.2 types): ctx.keymap.layer({ commands: [{ slash, palette, run }] }),
-// ctx.ui.dialog.select({ title, options, current, actions }), ctx.ui.dialog.prompt(...), ctx.ui.dialog.clear(),
-// ctx.ui.toast.show(...).
+// ctx.ui.dialog.select({ title, options, current, actions }), ctx.ui.dialog.prompt(...), ctx.ui.dialog.alert(...),
+// ctx.ui.dialog.clear(), ctx.ui.toast.show(...).
 
-import { MODES, VOLUMES, MIN_SECONDS, loadSettings, saveSettings, soundList, soundTitle, send, settingsPath } from "./shared.js"
+import { MODES, VOLUMES, MIN_SECONDS, loadSettings, saveSettings, soundList, soundTitle, send, settingsPath, formatOutcome, selfTest } from "./shared.js"
 
 const onOff = (b) => (b ? "On" : "Off")
 const vol = (v) => (v === 0 ? "Mute (0%)" : `${v}%`)
@@ -38,12 +42,30 @@ export function soundOptions(s, platform = process.platform) {
   return list
 }
 
-export function createNotifyDialog(ctx, { platform = process.platform, env = process.env } = {}) {
-  const toast = (message, variant = "info") => ctx.ui.toast.show({ variant, title: "Notifications", message, duration: 3500 })
-  const test = () => {
+export function createNotifyDialog(ctx, { platform = process.platform, env = process.env, spawnImpl } = {}) {
+  const toast = (message, variant = "info", duration = 3500) => ctx.ui.toast.show({ variant, title: "Notifications", message, duration })
+  const alert = async (title, message) => {
+    try {
+      if (ctx.ui.dialog.alert) return await ctx.ui.dialog.alert({ title, message })
+    } catch {}
+    toast(message, "error", 15000)
+  }
+  /** Plays exactly the current settings; waits for the result. Success -> toast, failure -> diagnostics dialog. */
+  const test = async () => {
     const s = loadSettings(env, platform)
-    const r = send({ kind: "test", title: "OpenCode notification test", message: `Mode ${s.mode}, volume ${s.volume}%, sound ${soundTitle(s.sound, platform)}`, settings: s, env, platform, force: true })
-    toast(r.dryRun ? "Test planned (dry run, nothing played)" : `Test sent via ${r.commands.join(" + ") || (r.bell ? "terminal bell" : "nothing")}`, "success")
+    const r = send({ kind: "test", title: "OpenCode notification test", message: `Mode ${s.mode}, volume ${s.volume}%, sound ${soundTitle(s.sound, platform)}`, settings: s, env, platform, force: true, spawnImpl })
+    toast(r.dryRun ? "Test planned (dry run, nothing played)" : `Testing via ${r.commands.join(" + ") || (r.bell ? "terminal bell" : "nothing")}…`, "info")
+    const o = await r.outcome
+    if (o.ok && !o.dryRun && !o.runs.length && !r.bell) toast("Nothing to send: sound only at 0% volume", "warning")
+    else if (o.ok) toast(o.dryRun ? "Test planned (dry run, nothing played)" : "Test notification OK", "success")
+    else await alert("Notification test FAILED", formatOutcome(r, o))
+    return r
+  }
+  /** /notify-test: toast + sound regardless of mode, always shows the full report. */
+  const diagnose = async () => {
+    toast("Running notification self-test…", "info")
+    const r = await selfTest({ env, platform, spawnImpl })
+    await alert(r.ok ? "Notification self-test OK" : "Notification self-test FAILED", r.text)
     return r
   }
 
@@ -57,7 +79,7 @@ export function createNotifyDialog(ctx, { platform = process.platform, env = pro
       saveSettings((x) => (x[field] = !x[field]), env, platform)
       return
     }
-    if (field === "test") return void test()
+    if (field === "test") return void (await test())
     if (field === "mode") {
       const v = await pick("Notification mode", MODES.map((m) => ({ value: m.id, title: `${s.mode === m.id ? "● " : "○ "}${m.title}`, description: m.description })), s.mode)
       if (v !== undefined) saveSettings((x) => (x.mode = v), env, platform)
@@ -81,7 +103,10 @@ export function createNotifyDialog(ctx, { platform = process.platform, env = pro
           side: "right",
           onTrigger: (id) => {
             if (id === "__custom__") return
-            send({ kind: "test", title: "Sound preview", message: soundTitle(id, platform), settings: { ...loadSettings(env, platform), sound: id, mode: "sound", enabled: true }, env, platform, force: true })
+            const r = send({ kind: "test", title: "Sound preview", message: soundTitle(id, platform), settings: { ...loadSettings(env, platform), sound: id, mode: "sound", enabled: true }, env, platform, force: true, spawnImpl })
+            r.outcome.then((o) => {
+              if (!o.ok) toast(`Preview failed: ${o.error}`, "error", 10000)
+            })
           },
         },
       ])
@@ -109,7 +134,7 @@ export function createNotifyDialog(ctx, { platform = process.platform, env = pro
     if (picked !== undefined) action = { type: "edit", field: picked }
     if (!action) return // escape closes
     try {
-      if (action.type === "test") test()
+      if (action.type === "test") await test()
       else await edit(action.field)
     } catch (e) {
       toast(String(e?.message ?? e), "error")
@@ -117,7 +142,7 @@ export function createNotifyDialog(ctx, { platform = process.platform, env = pro
     return open(action.field ?? current)
   }
 
-  return { open, edit, test, settingsFile: () => settingsPath(env) }
+  return { open, edit, test, diagnose, settingsFile: () => settingsPath(env) }
 }
 
 export default {
@@ -136,6 +161,17 @@ export default {
           slash: { name: "notify", aliases: ["notifications", "notify-settings"] },
           run() {
             dialog.open().catch((e) => ctx.ui.toast.show({ variant: "error", title: "Notifications", message: String(e?.message ?? e) }))
+          },
+        },
+        {
+          id: "notify.selftest",
+          title: "Notification self-test",
+          description: "Show one toast and play one sound now, then the exact result or error",
+          group: "System",
+          palette: true,
+          slash: { name: "notify-test", aliases: ["notify-selftest"] },
+          run() {
+            dialog.diagnose().catch((e) => ctx.ui.toast.show({ variant: "error", title: "Notifications", message: String(e?.message ?? e) }))
           },
         },
       ],

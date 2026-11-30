@@ -1,8 +1,8 @@
 // opencode-notify: desktop notification + sound when OpenCode finishes a longer turn, fails, or waits for you.
 //
 // Install the whole folder: ~/.config/opencode/plugins/notify/  (server.js + shared.js + tui.js)
-//   server.js  automatic notifications + tools notify_test / notify_status (this file)
-//   tui.js     /notify settings dialog: on/off, mode, volume, sound picker, min duration, test button
+//   server.js  automatic notifications + tools notify_test (self-test with diagnostics) / notify_status (this file)
+//   tui.js     /notify settings dialog: on/off, mode, volume, sound picker, min duration, test button; /notify-test
 //
 // When it notifies (root sessions only; subagent child sessions stay quiet):
 //   - a turn finished successfully and took at least `minSeconds` (default 5 s, 0 = always)
@@ -11,11 +11,15 @@
 //   A turn you interrupted yourself never notifies.
 //
 // How (zero dependencies, nothing is ever passed through a shell):
-//   Windows  powershell.exe -EncodedCommand: WinRT toast (fallback: tray BalloonTip) + WAV via WPF MediaPlayer with
-//            real volume (fallback: SystemSounds). All text is base64 inside the script, so titles/prompts cannot inject.
+//   Windows  %SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -EncodedCommand: WinRT toast with PowerShell's
+//            registered AppUserModelID (fallback: tray BalloonTip) + sound (SoundPlayer.PlaySync at 100 %, WPF
+//            MediaPlayer below; fallback SystemSounds / beep). All text is base64 inside the script, so titles/prompts
+//            cannot inject. The script prints one NOTIFY <step>=<result> line per step and exits with the failure count.
 //   macOS    osascript "display notification" (text passed as argv) + afplay -v <volume>
 //   Linux    notify-send + paplay --volume (or canberra-gtk-play); terminal bell when neither exists
-//   Every process is spawned detached and unref'd, so OpenCode never waits for it.
+//   Processes run in the background (OpenCode never waits) but are NOT detached: on Windows a detached powershell.exe
+//   has no console and exits without running anything. stdout/stderr/exit code are captured; failures go to
+//   <config>/notify-errors.log, the OpenCode log, notify_status and the self-test, never silently nowhere.
 //
 // OpenCode 2 contract used here (verified against @opencode/cli 2.4.2 types and binary):
 //   ctx.event.subscribe({ types, signal })   -> "session.execution.started" | ".succeeded" | ".failed" | ".interrupted",
@@ -29,8 +33,9 @@
 //   OPENCODE_NOTIFY_MIN_SECONDS (5)  OPENCODE_NOTIFY_SOUND on|off (on)  OPENCODE_NOTIFY_ON_ERROR on|off (on)
 //   OPENCODE_NOTIFY_ON_INPUT on|off (on)  OPENCODE_NOTIFY_VOLUME 0-100 (75)  OPENCODE_NOTIFY_SOUND_NAME (sound id or .wav path)
 //   OPENCODE_NOTIFY_DRY_RUN=1 (plan only, nothing is spawned)  OPENCODE_NOTIFY_LOG=<file> (JSONL of every notification)
+//   OPENCODE_NOTIFY_APP_ID (Windows toast AppUserModelID)  OPENCODE_NOTIFY_ERROR_LOG=<file> (default <config>/notify-errors.log)
 
-import { PLUGIN_ID as ID, loadSettings, send, recent, describeSettings, settingsPath, formatDuration } from "./shared.js"
+import { PLUGIN_ID as ID, loadSettings, send, recent, describeSettings, settingsPath, formatDuration, selfTest, onNotifyFailure, errorLogPath } from "./shared.js"
 
 // ---------------------------------------------------------------------------
 // opencode-plugin-manager:soft-toggle v1 (identical block in every plugin of this repo)
@@ -203,6 +208,7 @@ export default {
   async setup(ctx) {
     const controller = new AbortController()
     let streamOk = false
+    const offFailure = onNotifyFailure((r) => console.error(`[${ID}] ${r.kind} notification failed: ${r.error} (details: ${errorLogPath()}; run notify_test or /notify-test)`))
     const watcher = createWatcher({
       settings: () => loadSettings(),
       sessionInfo: (sessionID) => ctx.session.get({ sessionID }),
@@ -243,7 +249,10 @@ export default {
       await watcher.idle(event?.sessionID)
     })
 
-    return () => controller.abort()
+    return () => {
+      offFailure()
+      controller.abort()
+    }
   },
 }
 
@@ -251,12 +260,11 @@ export function defineTools(watcher, streamOk = () => true) {
   return [
     {
       name: "notify_test",
-      description: "Send a test desktop notification (and sound, per the user's /notify settings) right now, so the user can check it works. Use only when the user asks to test notifications.",
+      description: "Self-test of desktop notifications: shows one toast AND plays one sound right now (ignoring the mode setting), waits for the result and reports success or the exact error (PowerShell output, exit code, stderr). Use when the user asks to test or debug notifications; show the user the full report.",
       input: { type: "object", properties: { message: { type: "string", description: "Optional text for the test notification." } }, additionalProperties: false },
       async execute(input) {
-        const s = loadSettings()
-        const r = send({ kind: "test", title: "OpenCode notification test", message: input?.message || "If you can see (and hear) this, notifications work.", settings: s, force: true })
-        return { content: `Test notification sent (${r.dryRun ? "dry run, nothing spawned" : r.commands.join(" + ") || (r.bell ? "terminal bell" : "nothing to run")}); mode ${s.mode}, volume ${s.volume}%${s.enabled ? "" : ". Note: automatic notifications are switched off in /notify"}.` }
+        const r = await selfTest({ message: input?.message })
+        return { content: r.text }
       },
     },
     {
@@ -272,7 +280,8 @@ export function defineTools(watcher, streamOk = () => true) {
             `settings (${settingsPath()}):`,
             describeSettings(s),
             `signal: ${streamOk() ? "event stream connected" : "idle-hook fallback (no events yet)"}; events seen ${st.events}; notified ${st.notified}; skipped short turns ${st.skippedShort}; skipped subagent sessions ${st.skippedChild}`,
-            ...(last.length ? ["last notifications:", ...last.map((n) => `  ${n.at.slice(11, 19)}Z [${n.kind}] ${n.title} — ${n.message}${n.sent ? (n.dryRun ? " (dry run)" : "") : ` (not sent: ${n.reason})`}`)] : ["no notifications sent yet"]),
+            ...(last.length ? ["last notifications:", ...last.map((n) => `  ${n.at.slice(11, 19)}Z [${n.kind}] ${n.title} — ${n.message}${n.sent ? (n.dryRun ? " (dry run)" : n.ok === false ? ` (FAILED: ${n.error})` : n.ok ? " (ok)" : " (running)") : ` (not sent: ${n.reason})`}`)] : ["no notifications sent yet"]),
+            `failures are logged to ${errorLogPath()}`,
           ].join("\n"),
         }
       },
