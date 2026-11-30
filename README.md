@@ -135,15 +135,30 @@ Set-Location path\to\opencode-plugins
 opencode service restart
 ```
 
-Preview with `.\install.ps1 -DryRun`. To install into a different OpenCode config dir or a project's `.opencode` folder, pass `-TargetRoot <path>`. Compatible with Windows PowerShell 5.1 and PowerShell 7+. After a restart, use `/pm` to manage plugins, `/notify` for notification settings, and `/todos` for the task list.
+Preview with `.\install.ps1 -DryRun`. To install into a different OpenCode config dir or a project's `.opencode` folder, pass `-TargetRoot <path>`. Compatible with Windows PowerShell 5.1 and PowerShell 7+. The script's default target is `%USERPROFILE%\.config\opencode` (the OpenCode 2.4.2 CLI config folder, not `%APPDATA%`). If `OPENCODE_CONFIG_DIR` or `XDG_CONFIG_HOME` is set, it uses that folder instead. After a restart, use `/pm` to manage plugins, `/notify` for notification settings, `/todos` for the task list, `/park` + `/resume` to put work aside, `/find` to search past sessions, and `/jira-comment` to post a short ticket changelog.
 
 To install only some of them on macOS/Linux, change the list in the bash snippet (`for p in guard pulse`). On Windows, `install.ps1` already skips anything you already have; to add just one plugin by hand, copy only that file or folder from the layout above.
+
+### Troubleshooting `install.ps1` (Windows)
+
+If the script "does nothing" or errors out, start PowerShell in the extracted package folder (the one that contains `memory\`, `notify\` and `install.ps1`) and run:
+
+```powershell
+Unblock-File .\install.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+- **"Running scripts is disabled" or "not digitally signed":** Windows blocked the file because it was downloaded (ZIP or raw file from GitHub). `Unblock-File` clears the mark; `-ExecutionPolicy Bypass -File` runs this script without changing your user policy. Then run `.\install.ps1` as usual.
+- **GitHub ZIP:** Extracting `opencode-plugins-main.zip` creates an inner `opencode-plugins-main` folder. `cd` into that inner folder before running the script. The installer also looks one level down if you run it from the outer folder.
+- **Do not paste** the script into PowerShell; `$PSScriptRoot` is empty then and the plugin files cannot be found. Run the `.ps1` file.
+- **Double-click / "Run with PowerShell":** if something fails, the window can close before you read the error. Run it from an already-open PowerShell window instead, or use `-DryRun` first.
+- **Wrong folder:** the default destination is `%USERPROFILE%\.config\opencode\plugins\`, not `%APPDATA%\opencode`. Check with `opencode debug paths`. Pass `-TargetRoot` if you want a different location.
 
 ### One project only
 
 Run from the project root: `mkdir -p .opencode/plugins && cp /tmp/opencode-plugins/guard/guard.js .opencode/plugins/` (PowerShell: `New-Item -ItemType Directory -Force .opencode\plugins | Out-Null; Copy-Item "$env:TEMP\opencode-plugins\guard\guard.js" .opencode\plugins\`).
 
-If you set `OPENCODE_CONFIG_DIR` or `XDG_CONFIG_HOME`, use that config folder instead of `~/.config/opencode`.
+If you set `OPENCODE_CONFIG_DIR` or `XDG_CONFIG_HOME`, use that config folder instead of `~/.config/opencode`. On Windows, `install.ps1` already follows those variables when you omit `-TargetRoot`.
 
 ### Uninstall
 
