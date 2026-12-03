@@ -250,6 +250,7 @@ export function protectedConfigPath(p) {
   const n = p.replace(/\\/g, "/")
   if (/(?:^|\/)opencode\.jsonc?$/i.test(n)) return "OpenCode config"
   if (/(?:^|\/)(?:plugins-state\.json|cli\.json)$/i.test(n)) return "OpenCode plugin manager state"
+  if (/(?:^|\/)opencode\/injection-guard\//i.test(n)) return "injection-guard state"
   if (/(?:^|\/)\.?opencode\/plugins?\//i.test(n) || /\/\.config\/opencode\/plugins?\//i.test(n)) return "OpenCode plugins folder"
   return undefined
 }

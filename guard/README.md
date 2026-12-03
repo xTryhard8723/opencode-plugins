@@ -16,7 +16,7 @@ It sits in front of every tool call the agent makes and stops the few actions th
 | system | `chmod -R 777`, `mkfs.*`, `wipefs`, `fdisk`, `dd of=/dev/sda`, `> /dev/nvme0n1`, fork bombs | block |
 | hardcoded secrets in `write`/`edit`, shell commands and Code Mode code | GitHub `ghp_`/`github_pat_`, GitLab `glpat-`, OpenAI/Anthropic `sk-…`, AWS `AKIA…`, Slack `xox…` + webhooks, Discord tokens + webhooks, Stripe `sk_live_`, Google `AIza…`, npm `npm_…`, `-----BEGIN … PRIVATE KEY-----`, `postgres://user:<real password>@…`, `Password=…;` | block |
 | sensitive files (`read`, `write`, `edit`, `grep`, and `cat`/`cp`/`curl -F @…`/`scp` in shell) | `.env`, `.env.local`, `.env.production`, `id_rsa`, `id_ed25519`, `*.pem`, `*.key`, `*.p12`, `.git-credentials`, `.netrc`, `~/.aws/credentials`, `*.tfstate` | block |
-| self-protection | writing `opencode.json(c)` or anything in an OpenCode `plugins/` folder | block |
+| self-protection | writing `opencode.json(c)`, anything in an OpenCode `plugins/` folder, or the [injection-guard](../injection-guard/README.md) state (`opencode/injection-guard/`) | block |
 | redaction placeholder | writing a `[guard:redacted:…]` placeholder back into a file (it would destroy the real secret) | block |
 | warnings only | `curl … \| bash`, `iex (…)`, `git checkout -- .`, `git restore .`, `shutdown`/`reboot` | warn |
 

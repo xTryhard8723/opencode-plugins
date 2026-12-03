@@ -210,6 +210,9 @@ await test("plugin manager: guard protects the toggle state and obeys the soft t
   const dir = await mkdtemp(path.join(os.tmpdir(), "guard-pm-"))
   assert.match(protectedConfigPath(path.join(os.homedir(), ".config", "opencode", "plugins-state.json")) || "", /plugin manager/)
   assert.match(protectedConfigPath(path.join(os.homedir(), ".config", "opencode", "cli.json")) || "", /plugin manager/)
+  assert.match(protectedConfigPath(path.join(os.homedir(), ".local", "share", "opencode", "injection-guard", "ses_1.json")) || "", /injection-guard state/)
+  assert.match(protectedConfigPath("C:\\Users\\me\\.local\\share\\opencode\\injection-guard\\ses_1.json") || "", /injection-guard state/)
+  assert.equal(protectedConfigPath("/proj/src/injection-guard/notes.md"), undefined)
   const stateFile = path.join(dir, "plugins-state.json")
   process.env.OPENCODE_PLUGINS_STATE = stateFile
   resetPluginToggleCache()
