@@ -2,13 +2,14 @@
 
 Repository: <https://github.com/xTryhard8723/opencode-plugins>
 
-Twelve drop-in **OpenCode 2.x** plugins in one repo. Six are a single `.js` file; the other six (plugin manager, notify, todo-tracker, jira-comment, stash-session and session-finder) are small folders with a TUI part. Copy them into your plugins folder. No `npm install`, no build, no server, no API key.
+Thirteen drop-in **OpenCode 2.x** plugins in one repo. Six are a single `.js` file; the other seven (plugin manager, notify, todo-tracker, jira-comment, stash-session, session-finder and injection-guard) are small folders with a TUI part. Copy them into your plugins folder. No `npm install`, no build, no server, no API key.
 
 They **work by themselves in the background, driven by your prompts**. Say *"najdi bug v OrderService, ukládání objednávky nefunguje"* and, before the model answers:
 - repo-index has looked up the matching project, its dependents and symbols;
 - memory has recalled what it knows about OrderService;
 - the skill router has suggested `dotnet-debug`;
 - guard is watching every command;
+- injection-guard asks you before anything runs once a Jira/Confluence page or web content is in the session;
 - pulse is ready to undo;
 - auto-verify checks every file the agent writes, todo-tracker keeps the task list in your sidebar, and notify pings you when it is done.
 
@@ -28,8 +29,9 @@ Every tool can still be called by hand, and everything can be switched on or off
 | **[jira-comment](jira-comment/README.md)** | `jira-comment/` (`server.js`, `shared.js`, `tui.js`) | **`/jira-comment [TICKET]`**: short changelog comment on the Jira ticket (Done / Not done / Commits / Notes) from the session's todo-tracker tasks and the branch's commits + diff stat. Preview dialog, posts only after **Post**: through your Jira MCP tool (via the agent) or the Jira REST API (Cloud v3 / Server-DC v2). |
 | **[stash-session](stash-session/README.md)** | `stash-session/` (`server.js`, `shared.js`, `tui.js`) | **`/park [name]`** puts unfinished work aside: git stash incl. untracked files, the session's tasks, branch and a note. **`/resume [name]`** brings it back: switches branch, restores files (stash dropped only after a clean apply, kept on conflicts), merges the tasks, jumps to the original session. |
 | **[session-finder](session-finder/README.md)** | `session-finder/` (`server.js`, `shared.js`, `tui.js`) | **`/find`**: full-text search over your past sessions. Choose all sessions or only the open one (`--all` / `--current`, or you are asked). Enter opens the session, ctrl+y adds its summary to the current one. The agent can search too, with `session_search` and `session_summary`. |
+| **[injection-guard](injection-guard/README.md)** | `injection-guard/` (`server.js`, `tui.js`) | Prompt-injection gate. Once output from an untrusted source (MCP such as Jira/Confluence, web, downloads) is in the session, every side-effecting action (shell, edits, MCP writes, …) waits for **you** in a dialog that shows the source, hidden text it found (white font, HTML comments, zero-width characters) and the exact action: Block / Run once / Trust this session. The agent cannot approve itself. |
 
-The first nine were loaded side by side in `@opencode/cli` 2.4.2: each reports `"status": "active"` in `GET /api/plugin` (manager, notify and todo-tracker with `"tui": true`), their 27 plugin tools have no name collisions with each other or with OpenCode's built-in tools, and the runs logged no errors or warnings. jira-comment, stash-session and session-finder (7 more tools) were tested on their own (session-finder also in a real TUI), not yet all twelve together. Install any combination. They are written for Windows, macOS and Linux, but were tested on Linux only.
+The first nine were loaded side by side in `@opencode/cli` 2.4.2: each reports `"status": "active"` in `GET /api/plugin` (manager, notify and todo-tracker with `"tui": true`), their 27 plugin tools have no name collisions with each other or with OpenCode's built-in tools, and the runs logged no errors or warnings. jira-comment, stash-session, session-finder and injection-guard (8 more tools) were tested on their own (session-finder and injection-guard also in a real TUI), not yet all thirteen together. Install any combination. They are written for Windows, macOS and Linux, but were tested on Linux only.
 
 ## What runs automatically (and how to switch it off)
 
@@ -39,6 +41,7 @@ The first nine were loaded side by side in `@opencode/cli` 2.4.2: each reports `
 | memory | ranked memory block; **recall** of memories matching your message; capture of "remember that…"; one-line nudge to save lasting rules/decisions | `/pm`, options `recall` / `nudge` / `autoCapture` |
 | skill router (manager) | one `<skill-hint>` line when an installed skill clearly fits your prompt (Czech intents understood) | `/pm` → Features → skill-router |
 | guard | checks every tool call before it runs, redacts secrets after | `/pm` (only you, not the agent), `OPENCODE_GUARD_MODE` |
+| injection-guard | marks the session after untrusted output (MCP, web) and asks you in a dialog before side-effecting actions | `/pm` (only you, not the agent), `OPENCODE_INJECTION_GUARD_MODE` |
 | pulse | checkpoint before the first change of each prompt; **pauses itself** in huge repos (> 5,000 files or > 20 .NET projects, or a checkpoint slower than 2 s) | `/pm`, `OPENCODE_PULSE_AUTO_CHECKPOINT=auto\|on\|off` |
 | speed | prunes dead weight from every outgoing request | `/pm`, `OPENCODE_SPEED=off` |
 | auto-verify | checks each file right after `write`/`edit`/`patch`; reports only failures | `/pm`, `OPENCODE_AUTOVERIFY=off`, `OPENCODE_AUTOVERIFY_DOTNET=off` |
@@ -69,19 +72,20 @@ A plugin dropped into the plugins folder shows up on its own. To make your own p
 | guard | `guard_status`, `guard_scan`, `guard_allow_once` |
 | pulse | `pulse_checkpoint`, `pulse_checkpoints`, `pulse_diff`, `pulse_restore`, `pulse_stats` |
 | repo-index | `repo_index_build`, `repo_find_project`, `repo_project_graph`, `repo_find_symbol` |
-| plugin manager | `plugins_list`, `plugins_toggle` (cannot disable guard); TUI command `/pm` |
+| plugin manager | `plugins_list`, `plugins_toggle` (cannot disable guard or injection-guard); TUI command `/pm` |
 | auto-verify | `verify_file`, `verify_status` |
 | notify | `notify_test` (self-test with diagnostics), `notify_status`; TUI commands `/notify`, `/notify-test` |
 | todo-tracker | `todo_set`, `todo_update`, `todo_list`; TUI command `/todos` + sidebar panel |
 | jira-comment | `jira_comment` (preview; post only after your approval); TUI command `/jira-comment` |
 | stash-session | `session_park`, `session_resume`, `session_parked_list`, `session_park_discard` (asks for approval); TUI commands `/park`, `/resume` |
 | session-finder | `session_search`, `session_summary`; TUI command `/find` |
+| injection-guard | `injection_guard_status` (read-only); no slash command, its dialog opens by itself |
 
 ## Install
 
 You need OpenCode 2.x. The plugins were tested with `@opencode/cli` 2.4.2.
 
-The repository is private, so clone it while signed in (`gh auth login` once, or your normal git credentials), or download the Release ZIP while signed in:
+Clone the repository (or download a Release ZIP if one is published):
 
 ```bash
 gh repo clone xTryhard8723/opencode-plugins /tmp/opencode-plugins
@@ -102,6 +106,7 @@ Then copy the plugins you want into your OpenCode plugins folder. **Single-file 
 ├── notify/         server.js  shared.js  tui.js
 ├── stash-session/  server.js  shared.js  tui.js
 ├── session-finder/ server.js  shared.js  tui.js
+├── injection-guard/ server.js  tui.js
 ├── jira-comment/   server.js  shared.js  tui.js
 └── todo-tracker/   server.js  shared.js  tui.js  panel.jsx
 ```
@@ -112,11 +117,11 @@ Then copy the plugins you want into your OpenCode plugins folder. **Single-file 
 
 Install each plugin in **one** of the two places, not both. Restart OpenCode afterwards (`opencode service restart`, or close and reopen it).
 
-### macOS / Linux (bash or zsh): all twelve
+### macOS / Linux (bash or zsh): all thirteen
 
 ```bash
 D=~/.config/opencode/plugins
-mkdir -p $D/manager $D/notify $D/todo-tracker $D/stash-session $D/session-finder $D/jira-comment
+mkdir -p $D/manager $D/notify $D/todo-tracker $D/stash-session $D/session-finder $D/jira-comment $D/injection-guard
 for p in memory speed guard pulse repo-index auto-verify; do cp /tmp/opencode-plugins/$p/$p.js $D/; done
 cp /tmp/opencode-plugins/manager/{server.js,shared.js,tui.js} $D/manager/
 cp /tmp/opencode-plugins/notify/{server.js,shared.js,tui.js} $D/notify/
@@ -124,10 +129,11 @@ cp /tmp/opencode-plugins/todo-tracker/{server.js,shared.js,tui.js,panel.jsx} $D/
 cp /tmp/opencode-plugins/stash-session/{server.js,shared.js,tui.js} $D/stash-session/
 cp /tmp/opencode-plugins/session-finder/{server.js,shared.js,tui.js} $D/session-finder/
 cp /tmp/opencode-plugins/jira-comment/{server.js,shared.js,tui.js} $D/jira-comment/
+cp /tmp/opencode-plugins/injection-guard/{server.js,tui.js} $D/injection-guard/
 opencode service restart
 ```
 
-### Windows (PowerShell): all twelve
+### Windows (PowerShell): all thirteen
 
 The bundled `install.ps1` (also in the GitHub Release ZIP) copies **only missing** plugins and **never overwrites** existing files or folders, so local edits and any extra plugins you already have (for example a custom sidebar plugin) stay intact. Folder plugins are installed with runtime files only (`server.js` / `shared.js` / `tui.js`, plus `panel.jsx` for todo-tracker) — tests and READMEs are not copied into `plugins/`.
 
@@ -176,6 +182,18 @@ Delete the `.js` file(s) (and the `manager/`, `notify/`, `todo-tracker/` folders
 - The plugin manager keeps its toggle state in `~/.config/opencode/plugins-state.json`.
 - notify keeps its `/notify` settings in `~/.config/opencode/notify-settings.json`; todo-tracker keeps one JSON per session in `~/.local/share/opencode/todo-tracker/`. auto-verify stores nothing.
 - `pulse.js` checkpoints live inside each repository's `.git` (hidden refs plus one JSON file). The [pulse README](pulse/README.md#configuration) shows how to remove them.
+
+## Hide OpenCode's built-in Context / MCP sidebar panels
+
+Not a plugin, just one OpenCode setting. The Plugins dialog only hides these panels until the next restart. To hide them for good, add this to `%USERPROFILE%\.config\opencode\cli.json` on Windows or `~/.config/opencode/cli.json` on macOS/Linux, keeping anything already in that file, then restart OpenCode:
+
+```json
+{ "plugins": ["-opencode.sidebar.context", "-opencode.sidebar.mcp"] }
+```
+
+Panels from plugins (such as the todo-tracker Tasks panel) stay visible. To undo it, remove the entries again. Check that the file is still valid JSON: OpenCode silently ignores an invalid `cli.json`. Verified in a real 2.4.2 TUI on Linux, not on Windows.
+
+Other guides in [docs/](docs/): [creating an Azure DevOps pull request with a PAT](docs/azure-devops-pull-request.md).
 
 ## What each plugin does
 
@@ -274,12 +292,13 @@ bun todo-tracker/test.mjs
 bun jira-comment/test.mjs  # needs git; Jira HTTP is mocked
 bun stash-session/test.mjs # needs git
 bun session-finder/test.mjs
+bun injection-guard/test.mjs  # bun only
 bun repo-index/bench.mjs 168 15   # benchmark on a synthetic 168-project solution
 ```
 
 `test.mjs`, `bench.mjs`, `fixture.mjs` and `manager/toggle-snippet.js` are not needed at runtime.
 
-Last verified on 2026-11-30 on Bun 1.4.4 and Node 24.22.1, all passing: memory 17, speed 14, guard 11, pulse 11, repo-index 10, manager 7, auto-verify 10, notify 10 and todo-tracker 7 test groups. Since then jira-comment (17), stash-session (18) and session-finder (14) were added; they passed when they were written, and I did not rerun all twelve suites together.
+Last verified on 2026-11-30 on Bun 1.4.4 and Node 24.22.1, all passing: memory 17, speed 14, guard 11, pulse 11, repo-index 10, manager 7, auto-verify 10, notify 10 and todo-tracker 7 test groups. Since then jira-comment (17), stash-session (18) and session-finder (14) were added; they passed when they were written. On 2026-12-03 injection-guard (19) was added and the guard (11, one new self-protection check) and manager (7, injection-guard is protected) suites were rerun on Bun 1.4.4, all passing; the other suites were not rerun that day.
 
 End-to-end in `@opencode/cli` 2.4.2, with the first nine plugins and 16 skills loaded together against a scripted mock model:
 - **Load and logs:** all nine report `active` in `GET /api/plugin` (manager, notify, todo-tracker with `"tui": true`); 0 ERROR/WARN log lines; 27 plugin tools, no duplicates with each other or with the built-in tools.

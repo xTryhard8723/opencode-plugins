@@ -6,7 +6,7 @@
 .DESCRIPTION
     Copies missing single-file plugins into <TargetRoot>\plugins\<name>.js and
     folder plugins (manager, notify, todo-tracker, stash-session, session-finder,
-    jira-comment) into <TargetRoot>\plugins\<folder>\ with runtime files only.
+    jira-comment, injection-guard) into <TargetRoot>\plugins\<folder>\ with runtime files only.
     Any file or folder that already exists is left completely untouched
     (including local edits and custom plugins).
 
@@ -116,7 +116,8 @@ $FolderPlugins = @(
     @{ Name = "todo-tracker"; Files = @("server.js", "shared.js", "tui.js", "panel.jsx") },
     @{ Name = "stash-session"; Files = @("server.js", "shared.js", "tui.js") },
     @{ Name = "session-finder"; Files = @("server.js", "shared.js", "tui.js") },
-    @{ Name = "jira-comment"; Files = @("server.js", "shared.js", "tui.js") }
+    @{ Name = "jira-comment"; Files = @("server.js", "shared.js", "tui.js") },
+    @{ Name = "injection-guard"; Files = @("server.js", "tui.js") }
 )
 
 function Test-PackageComplete {
