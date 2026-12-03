@@ -6,7 +6,7 @@
 //
 // What this side does:
 //   - tools plugins_list / plugins_toggle, so you can also say "vypni memory" / "turn pulse back on" in chat
-//     (the agent may not switch off guard or the manager itself; do that in /pm)
+//     (the agent may not switch off guard, injection-guard or the manager itself; do that in /pm)
 //   - skill router (automatic, toggleable as "skill-router"): for each prompt it matches your installed
 //     skills against what you asked and adds a one-line <skill-hint> naming the skill to load. Nothing is
 //     added when no skill clearly fits.
@@ -15,7 +15,7 @@
 //   export default { id, setup(ctx) }; ctx.tool.transform(...); ctx.session.hook("prompt" | "context", ...)
 //   ctx.plugin.list({ location })  -> live plugin states;  ctx.skill.list({ location }) -> installed skills
 //
-// Config: OPENCODE_PLUGIN_MANAGER_PROTECT  comma list the agent may not disable (default "guard")
+// Config: OPENCODE_PLUGIN_MANAGER_PROTECT  comma list the agent may not disable (default "guard,injection-guard")
 
 import { statSync, readFileSync } from "node:fs"
 import { MANAGER_ID, discover, formatList, setEnabled, statePath } from "./shared.js"
@@ -116,7 +116,7 @@ export default {
   id: PLUGIN_ID,
   async setup(ctx) {
     const projectDir = ctx?.location?.directory
-    const protect = new Set(String(process.env.OPENCODE_PLUGIN_MANAGER_PROTECT ?? ctx?.options?.protect ?? "guard").split(",").map((s) => s.trim()).filter(Boolean))
+    const protect = new Set(String(process.env.OPENCODE_PLUGIN_MANAGER_PROTECT ?? ctx?.options?.protect ?? "guard,injection-guard").split(",").map((s) => s.trim()).filter(Boolean))
     const live = async () => {
       try {
         return unwrap(await ctx.plugin.list({ location: projectDir ? { directory: projectDir } : undefined }))
@@ -137,7 +137,7 @@ export default {
       })
       editor.add({
         name: "plugins_toggle",
-        description: "Turn one of the user's OpenCode plugins (or the skill-router feature) on or off, live, without a restart. Only when the user asks for it. guard and the plugin manager cannot be disabled from here.",
+        description: "Turn one of the user's OpenCode plugins (or the skill-router feature) on or off, live, without a restart. Only when the user asks for it. guard, injection-guard and the plugin manager cannot be disabled from here.",
         input: {
           type: "object",
           properties: { id: { type: "string", description: "Plugin id from plugins_list, e.g. \"simple-memory\", \"pulse\", \"repo-index\"." }, enabled: { type: "boolean", description: "true = on, false = off." } },

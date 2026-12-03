@@ -50,7 +50,7 @@ request"*). If a call still reaches it, it answers *"disabled in the plugin mana
 | tool | what it does |
 |---|---|
 | `plugins_list` | on/off, soft/hard and live load status of every plugin |
-| `plugins_toggle` | switch one on/off when you ask the agent to. `guard` cannot be switched off by the agent (`OPENCODE_PLUGIN_MANAGER_PROTECT`, default `guard`), only by you in `/pm`; guard in turn blocks agent writes to `plugins-state.json` and `cli.json` |
+| `plugins_toggle` | switch one on/off when you ask the agent to. `guard` and `injection-guard` cannot be switched off by the agent (`OPENCODE_PLUGIN_MANAGER_PROTECT`, default `guard,injection-guard`), only by you in `/pm`; guard in turn blocks agent writes to `plugins-state.json` and `cli.json` |
 
 **Skill router (automatic, toggleable as `skill-router`):** for each prompt it ranks your installed skills
 against the prompt (skill name words weigh 2, description words 1; common Czech intents such as *nefunguje,
@@ -99,7 +99,7 @@ appear and are toggled the hard way.
 | env | default | meaning |
 |---|---|---|
 | `OPENCODE_PLUGINS_STATE` | `<config>/plugins-state.json` | toggle state file (`<config>` = `OPENCODE_CONFIG_DIR`, else `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode`) |
-| `OPENCODE_PLUGIN_MANAGER_PROTECT` | `guard` | comma list of ids the agent may not switch off |
+| `OPENCODE_PLUGIN_MANAGER_PROTECT` | `guard,injection-guard` | comma list of ids the agent may not switch off |
 
 ## Notes and limits
 
